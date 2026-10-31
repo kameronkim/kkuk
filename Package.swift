@@ -7,6 +7,7 @@ let package = Package(
     products: [.executable(name: "Kkuk", targets: ["Kkuk"])],
     targets: [
         .target(name: "KkukCore", path: "Kkuk/Core"),
-        .executableTarget(name: "Kkuk", dependencies: ["KkukCore"], path: "Kkuk", exclude: ["Core", "Resources"])
+        .executableTarget(name: "Kkuk", dependencies: ["KkukCore"], path: "Kkuk", exclude: ["Core", "Resources"]),
+        .testTarget(name: "KkukAppModelTests", dependencies: ["Kkuk"], path: "Tests/AppModelTests")
     ]
 )
