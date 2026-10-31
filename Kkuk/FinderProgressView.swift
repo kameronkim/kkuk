@@ -36,7 +36,12 @@ struct FinderProgressView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(status).font(.system(size: 11))
                         if let error = model.error {
-                            Text(error).font(.system(size: 10)).lineLimit(2)
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(error).font(.system(size: 10)).lineLimit(2)
+                                if let path = model.errorRelativePath {
+                                    ErrorDetailsButton(relativePath: path).font(.system(size: 10))
+                                }
+                            }
                         }
                     }.foregroundStyle(KkukTheme.secondary)
                     Spacer(minLength: 0)

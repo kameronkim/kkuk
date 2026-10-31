@@ -88,3 +88,8 @@
 
 "Exclude from failures" = "실패 기록에서 제외";
 "Exclude %@ from failures" = "실패 기록에서 %@ 제외";
+
+"This folder contains an unsupported item." = "폴더 안에 압축할 수 없는 항목이 있습니다.";
+"Details" = "상세";
+"Show unsupported item" = "미지원 항목 보기";
+"Unsupported item" = "미지원 항목";

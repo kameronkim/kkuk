@@ -88,3 +88,8 @@
 
 "Exclude from failures" = "Exclude from failures";
 "Exclude %@ from failures" = "Exclude %@ from failures";
+
+"This folder contains an unsupported item." = "This folder contains an unsupported item.";
+"Details" = "Details";
+"Show unsupported item" = "Show unsupported item";
+"Unsupported item" = "Unsupported item";

@@ -110,7 +110,8 @@ public enum InputScanner {
                 return
             }
             guard type == .typeDirectory || type == .typeRegular || type == .typeSymbolicLink else {
-                throw KkukError.unsupportedInput(path)
+                if url == folder { throw KkukError.unsupportedInput(path) }
+                throw KkukError.unsupportedEntry(relativePath: path)
             }
             let link = type == .typeSymbolicLink ? try FileManager.default.destinationOfSymbolicLink(atPath: url.path) : nil
             let entry = InputEntry(path: path,

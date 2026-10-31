@@ -21,6 +21,7 @@ final class AppModel: ObservableObject {
     var detail: String { result.map(TaskPresentation.resultDetail) ?? "" }
     @Published private(set) var progress: Double?
     @Published private(set) var error: String?
+    @Published private(set) var errorRelativePath: String?
     private var errorFinderRequestID: UUID?
     @Published private(set) var result: ArchiveResult?
     private var job: ArchiveJob?
@@ -63,6 +64,7 @@ final class AppModel: ObservableObject {
         // errors (including manual input errors) remain untouched.
         if errorFinderRequestID == id {
             error = nil
+            errorRelativePath = nil
             errorFinderRequestID = nil
             status = ""
         }
@@ -138,6 +140,7 @@ final class AppModel: ObservableObject {
         // Six frames at 60 Hz; delay only the gauge, never the input metadata.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: gaugeTask)
         errorFinderRequestID = nil
+        errorRelativePath = nil
         busy = true; error = nil; result = nil; snapshot = nil; preset = nil
         status = ""; progress = nil
         let memoryBudget = self.memoryBudget
@@ -174,6 +177,7 @@ final class AppModel: ObservableObject {
         cancellationRequested = false
         continuesQueueAfterCancellation = false
         errorFinderRequestID = nil
+        errorRelativePath = nil
         busy = true; error = nil; result = nil; progress = nil
         status = L10n.text("Preparing compression")
         let memoryBudget = self.memoryBudget
@@ -242,14 +246,16 @@ final class AppModel: ObservableObject {
         if let kkukError = failure as? KkukError, case .cancelled = kkukError {
             wasCancelled = true
             errorFinderRequestID = nil
+            errorRelativePath = nil
             error = nil; status = L10n.text("Canceled")
         } else {
             wasCancelled = false
             let reason = TaskPresentation.userFacingError(failure)
+            errorRelativePath = TaskPresentation.unsupportedItemPath(failure)
             errorFinderRequestID = finderSession.active?.id
             error = reason; status = L10n.text("Could not compress.")
         }
-        finderSession.fail(reason: wasCancelled ? nil : error)
+        finderSession.fail(reason: wasCancelled ? nil : error, relativePath: errorRelativePath)
         onTaskFinished?()
         // ArchiveJob has already cleaned its temporary directory before reaching here.
         if wasCancelled && continueQueue { resumeFinderQueue() }

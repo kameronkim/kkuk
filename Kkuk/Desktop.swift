@@ -169,9 +169,14 @@ struct CompressionView: View {
                         if model.hasFinderTasks { FinderQueueButton(model: model) }
                     }
                     if let error = model.error {
-                        Text(error).font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
-                            .fixedSize(horizontal: false, vertical: true).lineLimit(2)
-                            .accessibilityLabel(L10n.format("Compression error: %@", error))
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(error).font(.system(size: 11))
+                                .fixedSize(horizontal: false, vertical: true).lineLimit(2)
+                                .accessibilityLabel(L10n.format("Compression error: %@", error))
+                            if let path = model.errorRelativePath {
+                                ErrorDetailsButton(relativePath: path).font(.system(size: 11))
+                            }
+                        }.foregroundStyle(KkukTheme.secondary)
                     } else if !model.detail.isEmpty {
                         Text(model.detail).font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true).lineLimit(2)

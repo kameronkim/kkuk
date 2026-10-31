@@ -31,21 +31,24 @@ struct FinderQueueButton: View {
                             Text(L10n.text("Failed tasks")).font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(KkukTheme.secondary).padding(.bottom, 4)
                             ForEach(model.failedFinderRequests) { failure in
-                                let sourcePath = failure.request.inputs.first?.deletingLastPathComponent().path ?? ""
+                                let sourceFolder = failure.request.inputs.first?.deletingLastPathComponent().lastPathComponent ?? ""
                                 HStack(alignment: .top, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(failure.request.title).font(.system(size: 12, weight: .medium))
                                             .lineLimit(1).truncationMode(.middle)
-                                        Text(sourcePath).font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
-                                            .lineLimit(1).truncationMode(.middle).help(sourcePath)
+                                        Text(sourceFolder).font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
+                                            .lineLimit(1).truncationMode(.middle).help(sourceFolder)
                                         Text(failure.reason).font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
+                                        if let path = failure.relativePath {
+                                            ErrorDetailsButton(relativePath: path).font(.system(size: 10))
+                                        }
                                     }.frame(maxWidth: .infinity, alignment: .leading)
                                     Button(L10n.text("Retry")) { model.retryFailedFinderRequest(id: failure.id) }
                                         .buttonStyle(.plain).font(.system(size: 11))
                                         .disabled(!model.canRetryFailedRequest)
                                         .accessibilityLabel(L10n.format("Retry %@", failure.request.title))
-                                        .accessibilityHint(sourcePath)
+                                        .accessibilityHint(sourceFolder)
                                     Button { model.dismissFailedFinderRequest(id: failure.id) } label: {
                                         Image(systemName: "minus.circle")
                                     }
@@ -53,7 +56,7 @@ struct FinderQueueButton: View {
                                     .disabled(!model.canDismissFailedFinderRequest(id: failure.id))
                                     .help(L10n.text("Exclude from failures"))
                                     .accessibilityLabel(L10n.format("Exclude %@ from failures", failure.request.title))
-                                    .accessibilityHint(sourcePath)
+                                    .accessibilityHint(sourceFolder)
                                 }.padding(.vertical, 9)
                                 Rectangle().fill(KkukTheme.line).frame(height: 1)
                             }
@@ -67,7 +70,7 @@ struct FinderQueueButton: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(request.title).font(.system(size: 12, weight: .medium))
                                         .lineLimit(1).truncationMode(.middle)
-                                    Text(request.inputs.first?.deletingLastPathComponent().path ?? "")
+                                    Text(request.inputs.first?.deletingLastPathComponent().lastPathComponent ?? "")
                                         .font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
                                         .lineLimit(1).truncationMode(.middle)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
