@@ -8,6 +8,8 @@
 /Tests/*
 !/Tests/FinderSessionTests/
 !/Tests/AppModelTests/
+!/Tests/CoreUnitTests/
+!/Tests/ArchiveIntegrationTests/
 /Tools/
 /docs/
 

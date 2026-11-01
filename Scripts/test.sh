@@ -7,10 +7,14 @@ if [ "$mode" = --help ] || [ "$mode" = -h ]; then
     cat <<'HELP'
 Usage:
   bash Scripts/test.sh session [swift test options]
+  bash Scripts/test.sh core-unit [swift test options]
+  KKUK_7ZZ_PATH=/path/to/7zz bash Scripts/test.sh core-integration [swift test options]
   KKUK_7ZZ_PATH=/path/to/7zz bash Scripts/test.sh app-model [swift test options]
 
 session: Foundation-only state tests. Requires Swift 5.9+ and XCTest;
          does not build Kkuk, import AppKit, or launch the compression engine.
+core-unit: macOS scanner/parser tests without launching 7-Zip.
+core-integration: macOS full archive path/list/payload tests with 7-Zip 26.03.
 app-model: macOS 26+ tests of actual AppModel/Core with 7-Zip 26.03.
            KKUK_7ZZ_PATH or a 7zz executable on PATH is required.
 
@@ -42,7 +46,10 @@ let package = Package(name: "FinderSessionTests", targets: [
 PACKAGE
     swift test --package-path "$temporary" --disable-sandbox --cache-path "$root/.build/swiftpm-cache" "$@"
     ;;
-app-model)
+core-unit)
+    swift test --package-path "$root" --disable-sandbox --cache-path "$root/.build/swiftpm-cache" --filter KkukCoreUnitTests "$@"
+    ;;
+app-model|core-integration)
     if [ "$(uname -s)" != Darwin ] || [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 26 ]; then
         echo 'AppModel tests require macOS 26 or later.' >&2
         exit 2
@@ -58,7 +65,8 @@ app-model)
         exit 2
     fi
     export KKUK_7ZZ_PATH="$engine"
-    swift test --package-path "$root" --disable-sandbox --cache-path "$root/.build/swiftpm-cache" "$@"
+    if [ "$mode" = core-integration ]; then target=KkukArchiveIntegrationTests; else target=KkukAppModelTests; fi
+    swift test --package-path "$root" --disable-sandbox --cache-path "$root/.build/swiftpm-cache" --filter "$target" "$@"
     ;;
 *)
     echo 'Unknown test mode. Run bash Scripts/test.sh --help.' >&2
