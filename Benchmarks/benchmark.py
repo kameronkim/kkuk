@@ -22,7 +22,9 @@ Missing measurements stay empty, not zero. estimated_memory_bytes is the app's
 planning estimate, NOT measured usage. peak_rss_bytes measures ONLY the 7zz
 compression process via macOS /usr/bin/time -l (bytes); no sampling of memory.
 elapsed_seconds includes compression + verification + rescan in ArchiveJob.
-compression_seconds is time's wall time for the compression process alone.
+total_seconds starts before the initial scan and ends after archive publication.
+scan_seconds, verify_seconds, listing_seconds and rescan_seconds are wall times.
+listing_seconds includes path comparison. compression_seconds is time's wall time for the compression process alone.
 Staging, hashing and compilation are outside elapsed_seconds. The input file
 cache is uncontrolled/warmed by staging and hashing. Runs are serial and their
 order is seeded/shuffled; repeat and compare individual rows, not assumed wins.
@@ -50,10 +52,12 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = (16, 32, 64, 128, 256, 512, 1024)
+TIMINGS = ["scan_seconds", "verify_seconds", "listing_seconds", "rescan_seconds",
+           "elapsed_seconds", "total_seconds"]
 FIELDS = ["dataset", "category", "repeat", "order", "dictionary_mib", "is_current_preset",
           "current_dictionary_mib", "input_bytes", "file_count", "manifest_sha256",
           "selection_memory_budget_bytes", "run_memory_budget_bytes", "estimated_memory_bytes",
-          "status", "archive_bytes", "archive_ratio", "reduction_percent", "elapsed_seconds",
+          "status", "archive_bytes", "archive_ratio", "reduction_percent", *TIMINGS,
           "compression_seconds", "peak_rss_bytes", "peak_footprint_bytes", "memory_method",
           "verification", "options_sha256", "error"]
 
@@ -189,14 +193,15 @@ def clear_run_artifacts(stage, selected):
 def compile_worker(output):
     sources = sorted((ROOT / "Kkuk/Core").glob("*.swift")) + [ROOT / "Benchmarks/BenchmarkWorker.swift"]
     version = subprocess.check_output(["xcrun", "swiftc", "--version"], text=True, stderr=subprocess.STDOUT)
-    digest = hashlib.sha256(version.encode())
+    flags = ["-O", "-parse-as-library"]
+    digest = hashlib.sha256((version + json.dumps(flags)).encode())
     for source in sources:
         digest.update(source.name.encode()); digest.update(source.read_bytes())
     build = ROOT / ".build/preset-benchmark"; build.mkdir(parents=True, exist_ok=True)
     worker = build / ("worker-" + digest.hexdigest()[:16])
     if not worker.exists():
         with (output / "build.log").open("w") as log:
-            subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-module-cache-path", str(build / "module-cache"),
+            subprocess.run(["xcrun", "swiftc", *flags, "-module-cache-path", str(build / "module-cache"),
                             *map(str, sources), "-o", str(worker)], stdout=log, stderr=log, check=True)
     return worker, digest.hexdigest(), version
 
@@ -271,7 +276,7 @@ def benchmark(args):
     except subprocess.CalledProcessError:
         commit = None
     write_json(output / "environment.json", {"os": platform.platform(), "machine": platform.machine(),
-        "python": sys.version, "swift": swift, "source_commit": commit, "driver_sha256": digest_file(Path(__file__)), "build_fingerprint_sha256": source_hash,
+        "python": sys.version, "swift": swift, "swift_optimization": "-O", "source_commit": commit, "driver_sha256": digest_file(Path(__file__)), "build_fingerprint_sha256": source_hash,
         "engine": str(engine), "engine_sha256": digest_file(engine), "engine_banner": banner.splitlines()[:4],
         "dictionaries_mib": args.dictionaries, "repeats": args.repeats, "order_seed": args.seed,
         "timeout_seconds_per_run": args.timeout, "archives_retained": args.keep_archives,
@@ -280,6 +285,7 @@ def benchmark(args):
                                  sorted((ROOT / "Kkuk/Core").glob("*.swift")) + [ROOT / "Benchmarks/BenchmarkWorker.swift"]},
         "memory_method": "macOS time -l maximum resident set size, bytes, 7zz compression process only",
         "cache_policy": "Uncontrolled warm file cache; complete staging/hashing precede serial seeded/shuffled runs",
+        "total_scope": "Initial scan through publication including memory checks, excluding staging/hash/build",
         "elapsed_scope": "ArchiveJob compression + test + path comparison + source rescan; no staging/hash/build",
         "limitations": "Synthetic fixture results are not representative of all inputs; missing metrics are not estimates"})
     all_rows = []
@@ -326,7 +332,8 @@ def benchmark(args):
                         if full_manifest(selected)[1] != manifest_hash:
                             raise ValueError("Input changed after run")
                         if row["status"] == "ok":
-                            row.update(archive_bytes=result["archive_bytes"], elapsed_seconds=result["elapsed_seconds"],
+                            row.update({key: result.get(key) for key in TIMINGS})
+                            row.update(archive_bytes=result["archive_bytes"],
                                        verification=result["verification"])
                             if info["input_bytes"]:
                                 row["archive_ratio"] = result["archive_bytes"] / info["input_bytes"]
@@ -338,7 +345,7 @@ def benchmark(args):
                         row.update(status="timeout", error="Worker and engine session stopped")
                     except (ValueError, RuntimeError) as error:
                         row.update(status="error", error=str(error))
-                        for field in ["archive_bytes", "archive_ratio", "reduction_percent", "elapsed_seconds", "verification"]:
+                        for field in ["archive_bytes", "archive_ratio", "reduction_percent", *TIMINGS, "verification"]:
                             row.pop(field, None)
                     writer.writerow(row); stream.flush(); write_json(run / "row.json", row); all_rows.append(row)
                     # A partial/failed engine run never becomes input to another run.

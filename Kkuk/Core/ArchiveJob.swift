@@ -49,6 +49,14 @@ public final class ArchiveJob: Sendable {
     }
     public func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
                                    progress: (ArchiveStage, Double?) -> Void = { _, _ in }) throws -> ArchiveResult {
+        try executeBesideInput(snapshot: snapshot, preset: preset, progress: progress,
+                               onRescanStart: {}, onRescanEnd: {})
+    }
+
+    // Internal timing hooks keep the public progress stages and app UI unchanged.
+    func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
+                            progress: (ArchiveStage, Double?) -> Void,
+                            onRescanStart: () -> Void, onRescanEnd: () -> Void) throws -> ArchiveResult {
         let parentURL = snapshot.input.deletingLastPathComponent()
         let base = snapshot.inputs.count == 1 ? snapshot.input.lastPathComponent : parentURL.lastPathComponent
         let destination = parentURL.appendingPathComponent((base.isEmpty ? "Archive" : base) + ".7z")
@@ -125,7 +133,9 @@ public final class ArchiveJob: Sendable {
             throw KkukError.archiveContentsMismatch(missing: missing, extra: extra)
         }
         try parent.verify()
+        onRescanStart()
         let current = try InputScanner.scanInputs(snapshot.inputs) { try self.runner.checkCancellation() }
+        onRescanEnd()
         guard current.entries == snapshot.entries else {
             throw KkukError.sourceChanged
         }

@@ -62,20 +62,42 @@ struct BenchmarkWorker {
                               userInfo: [NSLocalizedDescriptionKey: "Invalid worker arguments"])
             }
             let input = URL(fileURLWithPath: args[1]), engine = URL(fileURLWithPath: args[2])
+            let totalStart = DispatchTime.now().uptimeNanoseconds
             let snapshot = try InputScanner.scan(input)
+            let scanned = DispatchTime.now().uptimeNanoseconds
             let preset = CompressionPreset(dictionaryMiB: dictionary)
             var result = describe(snapshot)
             result["estimated_memory_bytes"] = preset.estimatedMemoryBytes
             guard preset.estimatedMemoryBytes <= MemoryBudget.current() else {
                 result["status"] = "skipped_insufficient_memory"; emit(result); return
             }
+            func seconds(_ start: UInt64, _ end: UInt64) -> Double {
+                Double(end - start) / 1_000_000_000
+            }
+            var verifying: UInt64 = 0, listing: UInt64 = 0, rescanning: UInt64 = 0, rescanned: UInt64 = 0
             let start = DispatchTime.now().uptimeNanoseconds
             do {
-                let archive = try ArchiveJob(engine: engine).executeBesideInput(snapshot: snapshot, preset: preset)
+                let archive = try ArchiveJob(engine: engine).executeBesideInput(
+                    snapshot: snapshot, preset: preset,
+                    progress: { stage, _ in
+                        switch stage {
+                        case .verifying: verifying = DispatchTime.now().uptimeNanoseconds
+                        case .checkingContents: listing = DispatchTime.now().uptimeNanoseconds
+                        default: break
+                        }
+                    },
+                    onRescanStart: { rescanning = DispatchTime.now().uptimeNanoseconds },
+                    onRescanEnd: { rescanned = DispatchTime.now().uptimeNanoseconds })
+                let end = DispatchTime.now().uptimeNanoseconds
                 result["status"] = "ok"
                 result["archive_path"] = archive.url.path
                 result["archive_bytes"] = archive.archiveBytes
-                result["elapsed_seconds"] = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000
+                result["scan_seconds"] = seconds(totalStart, scanned)
+                result["verify_seconds"] = seconds(verifying, listing)
+                result["listing_seconds"] = seconds(listing, rescanning)
+                result["rescan_seconds"] = seconds(rescanning, rescanned)
+                result["elapsed_seconds"] = seconds(start, end)
+                result["total_seconds"] = seconds(totalStart, end)
                 result["verification"] = "7zz test + path comparison + source rescan"
             } catch KkukError.insufficientMemory {
                 result["status"] = "skipped_insufficient_memory"
