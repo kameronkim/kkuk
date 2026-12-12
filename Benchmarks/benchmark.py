@@ -24,7 +24,8 @@ compression process via macOS /usr/bin/time -l (bytes); no sampling of memory.
 elapsed_seconds includes compression + verification + rescan in ArchiveJob.
 total_seconds starts before the initial scan and ends after archive publication.
 scan_seconds, verify_seconds, listing_seconds and rescan_seconds are wall times.
-listing_seconds includes path comparison. compression_seconds is time's wall time for the compression process alone.
+listing_seconds includes path comparison. Incomplete rows fail the run and are
+excluded from the success count. compression_seconds is time's wall time for the compression process alone.
 Staging, hashing and compilation are outside elapsed_seconds. The input file
 cache is uncontrolled/warmed by staging and hashing. Runs are serial and their
 order is seeded/shuffled; repeat and compare individual rows, not assumed wins.
@@ -54,6 +55,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = (16, 32, 64, 128, 256, 512, 1024)
 TIMINGS = ["scan_seconds", "verify_seconds", "listing_seconds", "rescan_seconds",
            "elapsed_seconds", "total_seconds"]
+REQUIRED = TIMINGS + ["compression_seconds", "peak_rss_bytes", "peak_footprint_bytes", "options_sha256"]
 FIELDS = ["dataset", "category", "repeat", "order", "dictionary_mib", "is_current_preset",
           "current_dictionary_mib", "input_bytes", "file_count", "manifest_sha256",
           "selection_memory_budget_bytes", "run_memory_budget_bytes", "estimated_memory_bytes",
@@ -179,6 +181,13 @@ def remove_stage(stage):
     for directory, _, _ in os.walk(stage, topdown=True, followlinks=False):
         os.chmod(directory, 0o700, follow_symlinks=False)
     shutil.rmtree(stage)
+
+
+def record_measurements(row, result):
+    row.update({key: result.get(key) for key in TIMINGS})
+    missing = [key for key in REQUIRED if row.get(key) is None]
+    if missing:
+        row.update(status="incomplete", error="Missing measurements: " + ", ".join(missing))
 
 
 def clear_run_artifacts(stage, selected):
@@ -332,7 +341,7 @@ def benchmark(args):
                         if full_manifest(selected)[1] != manifest_hash:
                             raise ValueError("Input changed after run")
                         if row["status"] == "ok":
-                            row.update({key: result.get(key) for key in TIMINGS})
+                            record_measurements(row, result)
                             row.update(archive_bytes=result["archive_bytes"],
                                        verification=result["verification"])
                             if info["input_bytes"]:
@@ -355,9 +364,10 @@ def benchmark(args):
                 remove_stage(stage)
     write_json(output / "summary.json", {"runs": len(all_rows), "successful": sum(r["status"] == "ok" for r in all_rows),
         "skipped": sum(r["status"].startswith("skipped") for r in all_rows),
+        "incomplete": sum(r["status"] == "incomplete" for r in all_rows),
         "failed": sum(r["status"] in ["error", "timeout"] for r in all_rows),
         "conclusion": "No default-preset change or general compression claim is inferred by this tool."})
-    return 1 if any(r["status"] in ["error", "timeout"] for r in all_rows) else 0
+    return 1 if any(r["status"] in ["error", "timeout", "incomplete"] for r in all_rows) else 0
 
 
 def fixtures(args):

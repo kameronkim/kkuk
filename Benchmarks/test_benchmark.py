@@ -94,20 +94,6 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(sum(p.stat().st_size for p in (outputs[0] / "many-small").iterdir()), 1024 * 1024)
         self.assertEqual(sum(p.stat().st_size for p in (outputs[0] / "similar-files").iterdir()), 1024 * 1024)
 
-    def testTimeoutStopsSeparateEngineGroup(self):
-        # Mimic the separate group created by Foundation Process on macOS.
-        marker = self.root / "engine.pid"
-        child = ("import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                 f"open({str(marker)!r}, 'w').write(str(os.getpid())); time.sleep(10)")
-        worker = ("import os,subprocess,sys; "
-                  f"subprocess.run([sys.executable, '-c', {child!r}], preexec_fn=os.setpgrp)")
-        with self.assertRaises(subprocess.TimeoutExpired):
-            bench.execute([sys.executable, "-c", worker], 1)
-        pid = int(marker.read_text())
-        state = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "state="],
-                               capture_output=True, text=True).stdout.strip()
-        self.assertTrue(not state or state.startswith("Z"), state)
-
     def testCleanupRestoresOnlyStagedDirectoryAccess(self):
         stage = self.root / "stage"
         sub = stage / "read-only"
@@ -124,6 +110,33 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(outside.stat().st_mode & 0o777, 0o555)
         self.assertEqual((outside / "item").read_text(), "preserve")
         outside.chmod(0o755)
+
+    def testIncompleteMeasurementIsDistinctFromZero(self):
+        result = {key: 0.01 for key in bench.TIMINGS}
+        row = dict(status="ok", compression_seconds=0.0, peak_rss_bytes=1,
+                   peak_footprint_bytes=2, options_sha256="abc")
+        bench.record_measurements(row, result)
+        self.assertEqual(row["status"], "ok")
+        for key in bench.REQUIRED:
+            sample = dict(row)
+            sample.pop(key)
+            bench.record_measurements(sample, {k: v for k, v in result.items() if k != key})
+            self.assertEqual(sample["status"], "incomplete")
+            self.assertIn(key, sample["error"])
+
+    def testTimeoutStopsSeparateEngineGroup(self):
+        # Mimic the separate group created by Foundation Process on macOS.
+        marker = self.root / "engine.pid"
+        child = ("import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                 f"open({str(marker)!r}, 'w').write(str(os.getpid())); time.sleep(10)")
+        worker = ("import os,subprocess,sys; "
+                  f"subprocess.run([sys.executable, '-c', {child!r}], preexec_fn=os.setpgrp)")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            bench.execute([sys.executable, "-c", worker], 1)
+        pid = int(marker.read_text())
+        state = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "state="],
+                               capture_output=True, text=True).stdout.strip()
+        self.assertTrue(not state or state.startswith("Z"), state)
 
     def testTimeoutStopsOwnedWorker(self):
         with self.assertRaises(subprocess.TimeoutExpired):
