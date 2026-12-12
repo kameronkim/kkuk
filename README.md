@@ -18,7 +18,8 @@ Right-click files or folders in Finder and choose **Compress with Kkuk** to star
 
 ## How it works
 
-- Depending on file types, available memory and free disk space, Kkuk tries up to three compression settings and saves the smallest verified archive.
+- Depending on file types, available memory and free disk space, Kkuk compares compression settings and saves the smallest verified archive.
+- When the input exceeds the default dictionary size and memory allows, Kkuk also tries the next larger dictionary to find distant matches.
 - Comparing settings takes extra time and temporary disk space. Already compressed files may barely shrink.
 - Verifies the archive and checks for source changes before finalizing it.
 
