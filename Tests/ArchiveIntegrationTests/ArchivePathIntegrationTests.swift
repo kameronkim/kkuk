@@ -75,7 +75,7 @@ final class ArchivePathIntegrationTests: XCTestCase {
         }
         return paths
     }
-    private func verify(_ selections: [URL], expected: [String]) throws {
+    private func verify(_ selections: [URL], expected: [String], budget: UInt64 = MemoryBudget.current()) throws {
         // Capture actual bytes/targets before running; read-only source rescan is also built into ArchiveJob.
         let snapshot = try InputScanner.scanInputs(selections)
         XCTAssertEqual(bytes(snapshot.entries.map(\.path)), bytes(expected))
@@ -85,10 +85,11 @@ final class ArchivePathIntegrationTests: XCTestCase {
             if let target = entry.linkTarget { targets[entry.path] = target }
             else { payloads[entry.path] = try Data(contentsOf: source.appendingPathComponent(entry.path)) }
         }
-        let preset = CompressionPreset.select(inputBytes: snapshot.totalBytes, memoryBudgetBytes: MemoryBudget.current())
+        let preset = CompressionPreset.select(inputBytes: snapshot.totalBytes, memoryBudgetBytes: budget)
         let result = try ArchiveJob(engine: wrapper()).executeBesideInput(snapshot: snapshot, preset: preset)
         let argvData = try Data(contentsOf: capture.appendingPathComponent("argv"))
         let args = argvData.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+        XCTAssertEqual(args.filter { $0.hasPrefix("-md=") }, ["-md=\(preset.dictionaryMiB)m"])
         XCTAssertTrue(args.contains("-spd")); XCTAssertTrue(args.contains("-snl"))
         // The selection list contains roots, not every descendant. Expansion must equal the snapshot.
         let roots = snapshot.entries.filter { !$0.path.contains("/") }.map(\.path)
@@ -132,6 +133,13 @@ final class ArchivePathIntegrationTests: XCTestCase {
         }
         XCTAssertEqual(try InputScanner.scanInputs(selections).entries, snapshot.entries)
     }
+    func testLowMemoryDictionariesReachEngineAndRestoreContents() throws {
+        let input = try file(source, "low-memory.txt")
+        for budget: UInt64 in [320, 512] {
+            try verify([input], expected: [input.lastPathComponent], budget: budget * 1_048_576)
+        }
+    }
+
     func testEachSpecialNameAsSingleSelection() throws {
         for name in names {
             let url = try file(source, name)

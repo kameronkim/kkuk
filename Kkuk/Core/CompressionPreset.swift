@@ -9,7 +9,8 @@ public struct CompressionPreset: Equatable, Sendable {
     }
     public static func select(inputBytes: UInt64, memoryBudgetBytes: UInt64) -> CompressionPreset {
         let mib: UInt64 = 1_048_576
-        let choices = [64, 128, 256, 512, 1024]
+        // The two smallest dictionaries are fallbacks only. Keep the input-size defaults.
+        let choices = [16, 32, 64, 128, 256, 512, 1024]
         let preferred: Int
         switch inputBytes {
         case ...(256 * mib): preferred = 64
@@ -18,7 +19,8 @@ public struct CompressionPreset: Equatable, Sendable {
         case ...(16384 * mib): preferred = 512
         default: preferred = 1024
         }
-        let fitted = choices.last { $0 <= preferred && memoryEstimate(dictionaryMiB: $0) <= memoryBudgetBytes } ?? 64
+        // Selection also drives the preview. Execution rejects budgets below the minimum.
+        let fitted = choices.last { $0 <= preferred && memoryEstimate(dictionaryMiB: $0) <= memoryBudgetBytes } ?? choices[0]
         return CompressionPreset(dictionaryMiB: fitted)
     }
 }
