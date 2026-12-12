@@ -99,3 +99,15 @@
 "%@ larger" = "%@ 증가";
 "Unchanged size" = "용량 변화 없음";
 "Empty input" = "빈 항목";
+"Check for Updates…" = "업데이트 확인…";
+"Update" = "업데이트";
+"Updating…" = "업데이트 중…";
+"Release notes for Kkuk %@" = "꾹 %@ 변경 사항";
+"Kkuk %@ is available." = "꾹 %@ 업데이트";
+"Current version %@" = "현재 버전 %@";
+"Kkuk is up to date." = "최신 버전입니다.";
+"A previous update is pending." = "이전 업데이트가 대기 중입니다.";
+"Check Again" = "다시 확인";
+"Couldn’t check for updates." = "업데이트를 확인할 수 없습니다.";
+"The update signature could not be verified." = "업데이트 서명을 확인할 수 없습니다.";
+"The update changed. Checking again." = "배포 파일이 변경되어 다시 확인합니다.";

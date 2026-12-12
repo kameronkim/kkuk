@@ -40,7 +40,9 @@ final class AppModel: ObservableObject {
          memoryBudget: @escaping @Sendable () -> UInt64 = { MemoryBudget.current() }) {
         self.engine = engine
         self.memoryBudget = memoryBudget
+        inputSelection.selectionWillChange = { [weak self] in self?.objectWillChange.send() }
     }
+    var selectingInput: Bool { inputSelection.isSelecting }
     var hasFinderTasks: Bool { finderSession.hasTasks }
     var canRetryFailedRequest: Bool { !busy && acceptsNewInput }
     var canFinishSession: Bool {
@@ -166,7 +168,7 @@ final class AppModel: ObservableObject {
         }
     }
     func start() {
-        guard !busy, let inputs = snapshot?.inputs else { return }
+        guard acceptsNewInput, !busy, let inputs = snapshot?.inputs else { return }
         start(inputs: inputs)
     }
     private func start(inputs: [URL], freshSnapshot: InputSnapshot? = nil) {

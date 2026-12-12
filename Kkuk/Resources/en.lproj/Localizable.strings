@@ -99,3 +99,15 @@
 "%@ larger" = "%@ larger";
 "Unchanged size" = "Unchanged size";
 "Empty input" = "Empty input";
+"Check for Updates…" = "Check for Updates…";
+"Update" = "Update";
+"Updating…" = "Updating…";
+"Release notes for Kkuk %@" = "Release notes for Kkuk %@";
+"Kkuk %@ is available." = "Kkuk %@ is available.";
+"Current version %@" = "Current version %@";
+"Kkuk is up to date." = "Kkuk is up to date.";
+"A previous update is pending." = "A previous update is pending.";
+"Check Again" = "Check Again";
+"Couldn’t check for updates." = "Couldn’t check for updates.";
+"The update signature could not be verified." = "The update signature could not be verified.";
+"The update changed. Checking again." = "The update changed. Checking again.";

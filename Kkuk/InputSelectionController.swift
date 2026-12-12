@@ -4,7 +4,14 @@ import UniformTypeIdentifiers
 /// Native selection only. AppModel decides whether the input may start a task.
 @MainActor
 final class InputSelectionController {
-    private var pendingDrop: UUID?
+    private var pendingDrop: UUID? {
+        willSet { if !choosing && (pendingDrop == nil) != (newValue == nil) { selectionWillChange?() } }
+    }
+    private var choosing = false {
+        willSet { if pendingDrop == nil && choosing != newValue { selectionWillChange?() } }
+    }
+    var selectionWillChange: (() -> Void)?
+    var isSelecting: Bool { choosing || pendingDrop != nil }
 
     func invalidatePendingDrop() { pendingDrop = nil }
 
@@ -28,6 +35,8 @@ final class InputSelectionController {
         return url?.isFileURL == true ? url : nil
     }
     func choose() -> URL? {
+        choosing = true
+        defer { choosing = false }
         invalidatePendingDrop()
         let panel = NSOpenPanel()
         panel.title = L10n.text("Choose a file or folder to compress")

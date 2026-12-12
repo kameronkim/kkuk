@@ -49,3 +49,12 @@ jobs:
         run: bash Scripts/test.sh core-integration
       - name: Test real AppModel and compression integration
         run: bash Scripts/test.sh app-model
+      - name: Verify the release bundle with Sparkle
+        run: |
+          app="$(bash Scripts/build-app.sh)"
+          for binary in MacOS/Kkuk Helpers/7zz Frameworks/Sparkle.framework/Sparkle; do
+            xcrun lipo "$app/Contents/$binary" -verify_arch arm64
+          done
+          test -s "$app/Contents/Resources/Licenses/Sparkle.txt"
+          otool -l "$app/Contents/MacOS/Kkuk" | grep -F '@executable_path/../Frameworks'
+          git diff --exit-code -- Package.resolved
