@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = AppModel()
+    private lazy var appUpdater = AppUpdater(model: model)
     private var window: NSWindow?
     private var progressWindow: NSWindow?
     private enum TerminationState {
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let item = NSMenuItem(); menu.addItem(item)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: L10n.text("About Kkuk"), action: #selector(about), keyEquivalent: "")
+        appUpdater.addMenuItem(to: appMenu)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: L10n.text("Quit Kkuk"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = appMenu
