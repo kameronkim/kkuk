@@ -23,7 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let item = NSMenuItem(); menu.addItem(item)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: L10n.text("About Kkuk"), action: #selector(about), keyEquivalent: "")
-        appUpdater.addMenuItem(to: appMenu)
+        appUpdater.addMenuItem(to: appMenu) { [weak self] in
+            guard let window = self?.window else { return false }
+            return window.isVisible && !window.isMiniaturized && window.attachedSheet == nil
+        }
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: L10n.text("Quit Kkuk"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = appMenu
@@ -37,9 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         finderService = service
         NSApplication.shared.servicesProvider = service
         // Services launch in the background; show their progress window only after receiving input.
-        if (notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool) ?? true {
-            showMainWindow()
-        }
+        let direct = (notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool) ?? true
+        if direct { showMainWindow() }
+        appUpdater.onManualResult = { [weak self] result in self?.showUpdateResult(result) }
+        appUpdater.checkOnLaunch(isDirect: direct)
     }
     private func present(_ window: NSWindow) {
         window.deminiaturize(nil)
@@ -56,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = L10n.text("Kkuk")
             window.appearance = NSAppearance(named: .darkAqua)
             window.backgroundColor = NSColor(KkukTheme.background)
-            window.contentView = NSHostingView(rootView: CompressionView(model: model))
+            window.contentView = NSHostingView(rootView: CompressionView(model: model, updater: appUpdater))
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.center()
@@ -110,6 +114,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func openInput() {
         guard model.canChooseInput else { showServiceWindow(isNewRequest: false); return }
         if model.chooseInput() { showMainWindow() }
+    }
+    private func showUpdateResult(_ result: AppUpdateResult) {
+        guard let window, window.isVisible, window.attachedSheet == nil, appUpdater.canUpdate else { return }
+        let alert = NSAlert()
+        switch result {
+        case .available(let release):
+            alert.messageText = L10n.format("Kkuk %@ is available.", release.version)
+            alert.informativeText = L10n.format("Current version %@", appUpdater.version)
+            if release.downloadable {
+                alert.addButton(withTitle: L10n.text("Update"))
+                alert.addButton(withTitle: L10n.text("Cancel"))
+            }
+        case .current:
+            alert.messageText = L10n.text("Kkuk is up to date.")
+        case .pendingUpdate:
+            alert.messageText = L10n.text("A previous update is pending.")
+            alert.addButton(withTitle: L10n.text("Check Again"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
+        case .unavailable:
+            alert.messageText = L10n.text("Couldn’t check for updates.")
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            if let release = result.release, release.downloadable { self?.appUpdater.install(release) }
+            else if result == .pendingUpdate { self?.appUpdater.checkForUpdates() }
+        }
     }
     @objc func about() {
         NSApplication.shared.orderFrontStandardAboutPanel(options: [

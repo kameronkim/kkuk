@@ -80,6 +80,7 @@ struct OperationDivider: View {
 
 struct CompressionView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var updater: AppUpdater
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragging = false
     @State private var targetHovered = false
@@ -90,11 +91,20 @@ struct CompressionView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text("Kkuk")).font(.system(size: 40, weight: .bold)).tracking(-1.2)
+                    HStack(spacing: 13) {
+                        Text(L10n.text("Kkuk")).font(.system(size: 40, weight: .bold)).tracking(-1.2)
+                            .fixedSize()
+                        AppVersionView(version: updater.version, release: updater.release,
+                                       canInstall: updater.canInstall, installing: updater.installing,
+                                       install: updater.install)
+                            .offset(y: 4)
+                    }
                     Text(L10n.text("Press down. Pack smaller.")).font(.system(size: 12)).foregroundStyle(KkukTheme.secondary)
                 }
+                .layoutPriority(1)
                 Spacer()
                 Text(L10n.text("Compression priority")).font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(KkukTheme.secondary)
+                    .fixedSize()
                     .padding(.top, 7)
             }.padding(.bottom, 26)
             Button(action: { model.chooseInput() }) {

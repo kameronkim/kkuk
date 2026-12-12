@@ -16,6 +16,12 @@ Open `Kkuk.app` on an Apple Silicon Mac running macOS 26 or later. No separate 7
 
 Right-click files or folders in Finder and choose **Compress with Kkuk** to start compression immediately in a compact progress window.
 
+## App updates
+
+Click a version number next to the Kkuk logo to read its release notes. Update-enabled builds check for a new version each time you open the app directly. Finder compression skips this check.
+
+Select **Update** to install the new version and relaunch Kkuk. Installation is disabled while compression tasks are outstanding. You can also choose **Kkuk → Check for Updates…**.
+
 ## How it works
 
 - Depending on file types, available memory and free disk space, Kkuk compares compression settings and saves the smallest verified archive.
