@@ -22,3 +22,30 @@ enum CompressionMethod: String, Sendable {
         self == .ppmd16 ? CompressionPreset(dictionaryMiB: 64).estimatedMemoryBytes : preset.estimatedMemoryBytes
     }
 }
+
+extension CompressionMethod {
+    // A name only admits a trial. The verified archive sizes decide the winner.
+    static func alternatives(for snapshot: InputSnapshot, preset: CompressionPreset) -> [CompressionMethod] {
+        guard preset.dictionaryMiB >= 64 else { return [] }
+        var hasRawData = false
+        for entry in snapshot.entries where entry.size > 0 && !entry.isDirectory && entry.linkTarget == nil {
+            let name = (entry.path as NSString).lastPathComponent.lowercased()
+            switch (name as NSString).pathExtension {
+            case "7z", "zip", "gz", "bz2", "xz", "zst", "rar", "png", "jpg", "jpeg", "heic",
+                 "webp", "avif", "mp3", "aac", "m4a", "mp4", "mov", "mkv", "webm":
+                continue
+            case "csv", "tsv", "json", "jsonl", "xml", "html", "css", "sql", "swift", "c", "cpp",
+                 "h", "hpp", "m", "mm", "cs", "js", "jsx", "ts", "tsx", "py", "rb", "go", "rs",
+                 "kt", "java", "sh", "gd", "lua", "php", "yaml", "yml", "toml", "strings",
+                 "txt", "md", "markdown", "rst", "log", "tex", "ini", "srt":
+                return [.ppmd16, .lzma2LC4]
+            default:
+                if ["readme", "license", "makefile", "dockerfile"].contains(name) {
+                    return [.ppmd16, .lzma2LC4]
+                }
+                hasRawData = true
+            }
+        }
+        return hasRawData ? [.lzma2LC4] : []
+    }
+}

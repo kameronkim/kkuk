@@ -49,12 +49,12 @@ public final class ArchiveJob: Sendable {
     }
     public func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
                                    progress: (ArchiveStage, Double?) -> Void = { _, _ in }) throws -> ArchiveResult {
-        try executeBesideInput(snapshot: snapshot, preset: preset, method: .lzma2, progress: progress)
+        try executeBesideInput(snapshot: snapshot, preset: preset, method: nil, progress: progress)
     }
 
     // Benchmark trials use a fixed method and time exactly one archive.
     func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
-                            method: CompressionMethod, progress: (ArchiveStage, Double?) -> Void = { _, _ in },
+                            method: CompressionMethod?, progress: (ArchiveStage, Double?) -> Void = { _, _ in },
                             onRescanStart: () -> Void = {}, onRescanEnd: () -> Void = {}) throws -> ArchiveResult {
         let parentURL = snapshot.input.deletingLastPathComponent()
         let base = snapshot.inputs.count == 1 ? snapshot.input.lastPathComponent : parentURL.lastPathComponent
@@ -64,7 +64,8 @@ public final class ArchiveJob: Sendable {
         let nameLimit = try ArchiveFileAccess.nameLimit(directoryDescriptor: parent.descriptor)
         let initialDestination = try Self.numberedDestination(destination, number: 1, nameLimit: nameLimit)
         guard fm.isExecutableFile(atPath: engine.path) else { throw KkukError.engineUnavailable }
-        guard method.requiredBudget(for: preset) <= MemoryBudget.current() else {
+        let primary = method ?? .lzma2
+        guard primary.requiredBudget(for: preset) <= MemoryBudget.current() else {
             throw KkukError.insufficientMemory
         }
         let temporaryName = ".kkuk-\(UUID().uuidString)"
@@ -81,7 +82,6 @@ public final class ArchiveJob: Sendable {
         defer { parent.removeTemporary(temporaryDescriptor, name: temporaryName); close(temporaryDescriptor) }
         try ArchiveFileAccess.restrictAccess(descriptor: temporaryDescriptor, directory: true)
         try parent.verify()
-        let archive = temporary.appendingPathComponent("result.7z")
         // Explicit solid limit covers this input; two threads avoid independent block parallelism.
         let solidBytes = max(snapshot.totalBytes + 1_073_741_824, 1_073_741_824)
         var exclusions: [String] = []
@@ -107,56 +107,65 @@ public final class ArchiveJob: Sendable {
             inclusions = ["-i@" + temporary.appendingPathComponent("selected-paths.txt").path]
             selectionArguments = selectionArguments.filter { $0.contains("\r") }
         }
-        let args = ["a", "-t7z"] + method.arguments(for: preset) + [
-                    "-ms=\(solidBytes)b", "-mmt=2", "-mqs=on", "-sse", "-snl", "-ssp", "-spd",
-                    "-sccUTF-8", "-scsUTF-8", "-bb0", "-bsp1", "-y"] + exclusions + inclusions + ["--", archive.path] + selectionArguments
-        progress(.compressing, 0)
-        try parent.verify()
-        var progressParser = CompressionProgressParser()
-        try runner.run(executable: engine, arguments: args, directory: snapshot.input.deletingLastPathComponent(), output: { chunk in
-            if let value = progressParser.consume(chunk) { progress(.compressing, value) }
-        })
-        progress(.verifying, nil)
-        try parent.verify()
-        try runner.run(executable: engine, arguments: ["t", "-spd", "-sccUTF-8", "-bsp0", "--", archive.path])
-        progress(.checkingContents, nil)
-        try parent.verify()
-        var pathParser = ArchivePathParser()
-        try runner.run(executable: engine, arguments: ["l", "-slt", "-ba", "-spd", "-sccUTF-8", "--", archive.path],
-                           output: { pathParser.consume($0) })
-        let actualPaths = pathParser.finish()
+        let alternatives = method == nil ? CompressionMethod.alternatives(for: snapshot, preset: preset) : []
+        let count = 1 + alternatives.count
         let expectedPaths = snapshot.archivePaths
-        guard actualPaths == expectedPaths else {
-            let missing = Array(expectedPaths.subtracting(actualPaths).sorted().prefix(3))
-            let extra = Array(actualPaths.subtracting(expectedPaths).sorted().prefix(3))
-            throw KkukError.archiveContentsMismatch(missing: missing, extra: extra)
+
+        func trial(_ algorithm: CompressionMethod, name: String, index: Int) throws -> ArchiveCandidate {
+            let archive = temporary.appendingPathComponent(name)
+            let args = ["a", "-t7z"] + algorithm.arguments(for: preset) + [
+                "-ms=\(solidBytes)b", "-mmt=2", "-mqs=on", "-sse", "-snl", "-ssp", "-spd",
+                "-sccUTF-8", "-scsUTF-8", "-bb0", "-bsp1", "-y"
+            ] + exclusions + inclusions + ["--", archive.path] + selectionArguments
+            return try compressAndVerify(arguments: args, archive: archive, directory: temporaryDescriptor,
+                                         parent: parent, expectedPaths: expectedPaths) { stage, value in
+                progress(stage, value.map { (Double(index) + $0) / Double(count) })
+            }
         }
-        try parent.verify()
-        onRescanStart()
-        let current = try InputScanner.scanInputs(snapshot.inputs) { try self.runner.checkCancellation() }
-        onRescanEnd()
-        guard current.entries == snapshot.entries else {
-            throw KkukError.sourceChanged
+
+        func checkSource() throws {
+            try runner.checkCancellation()
+            try parent.verify()
+            onRescanStart()
+            let current = try InputScanner.scanInputs(snapshot.inputs) { try self.runner.checkCancellation() }
+            onRescanEnd()
+            guard current.entries == snapshot.entries else { throw KkukError.sourceChanged }
         }
-        try runner.checkCancellation()
-        // Establish private permissions before publishing the file with an exclusive rename.
-        try parent.verify()
-        let archiveDescriptor = openat(temporaryDescriptor, "result.7z", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard archiveDescriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-        defer { close(archiveDescriptor) }
-        try ArchiveFileAccess.restrictAccess(descriptor: archiveDescriptor, directory: false)
-        var archiveMetadata = stat()
-        guard fstat(archiveDescriptor, &archiveMetadata) == 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+
+        // A failed baseline is a failed job. Only a verified, strictly smaller
+        // optional trial may replace it. Keep at most two temporary archives.
+        var best = try trial(primary, name: "result.7z", index: 0)
+        try checkSource()
+        for (index, alternative) in alternatives.enumerated() {
+            try runner.checkCancellation()
+            guard alternative.requiredBudget(for: preset) <= MemoryBudget.current(),
+                  best.hasSpaceForTrial(in: temporaryDescriptor) else { break }
+            let name = "candidate-\(index).7z"
+            var discard = name
+            do {
+                let candidate = try trial(alternative, name: name, index: index + 1)
+                if candidate.size < best.size {
+                    discard = best.name
+                    best = candidate
+                }
+            } catch KkukError.engineFailed, KkukError.archiveContentsMismatch {
+                // The optional encoder or its integrity/listing check failed.
+                // Cancellation, source changes and destination errors stay fatal.
+            }
+            if unlinkat(temporaryDescriptor, discard, 0) != 0 && errno != ENOENT {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            try checkSource()
         }
-        let size = UInt64(max(0, archiveMetadata.st_size))
+
         var finalURL = initialDestination
         var number = 1
         while true {
             try runner.checkCancellation()
             // Exclusive rename commits atomically without overwriting even a dangling symlink.
             try parent.verify()
-            if renameatx_np(temporaryDescriptor, "result.7z", parent.descriptor, finalURL.lastPathComponent, UInt32(RENAME_EXCL)) == 0 { break }
+            try best.verifyUnchanged(in: temporaryDescriptor)
+            if renameatx_np(temporaryDescriptor, best.name, parent.descriptor, finalURL.lastPathComponent, UInt32(RENAME_EXCL)) == 0 { break }
             let code = errno
             guard code == EEXIST else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
@@ -166,6 +175,35 @@ public final class ArchiveJob: Sendable {
             finalURL = try Self.numberedDestination(destination, number: number, nameLimit: nameLimit)
         }
         progress(.finished, 1)
-        return ArchiveResult(url: finalURL, originalBytes: snapshot.totalBytes, archiveBytes: size)
+        return ArchiveResult(url: finalURL, originalBytes: snapshot.totalBytes, archiveBytes: best.size)
+    }
+
+    private func compressAndVerify(arguments: [String], archive: URL, directory: Int32,
+                                   parent: PinnedDestinationDirectory, expectedPaths: Set<String>,
+                                   progress: (ArchiveStage, Double?) -> Void) throws -> ArchiveCandidate {
+        progress(.compressing, 0)
+        try parent.verify()
+        var progressParser = CompressionProgressParser()
+        try runner.run(executable: engine, arguments: arguments, directory: parent.url, output: { chunk in
+            if let value = progressParser.consume(chunk) { progress(.compressing, value) }
+        })
+        let candidate = try ArchiveCandidate(directory: directory, name: archive.lastPathComponent)
+        progress(.verifying, nil)
+        try parent.verify()
+        try runner.run(executable: engine, arguments: ["t", "-spd", "-sccUTF-8", "-bsp0", "--", archive.path])
+        progress(.checkingContents, nil)
+        try parent.verify()
+        var pathParser = ArchivePathParser()
+        try runner.run(executable: engine, arguments: ["l", "-slt", "-ba", "-spd", "-sccUTF-8", "--", archive.path],
+                           output: { pathParser.consume($0) })
+        let actualPaths = pathParser.finish()
+        guard !pathParser.hasDuplicates, actualPaths == expectedPaths else {
+            let missing = Array(expectedPaths.subtracting(actualPaths).sorted().prefix(3))
+            let extra = Array(actualPaths.subtracting(expectedPaths).sorted().prefix(3))
+            throw KkukError.archiveContentsMismatch(missing: missing, extra: extra)
+        }
+        try parent.verify()
+        try candidate.verifyUnchanged(in: directory)
+        return candidate
     }
 }
