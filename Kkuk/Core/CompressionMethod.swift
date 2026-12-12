@@ -49,3 +49,22 @@ extension CompressionMethod {
         return hasRawData ? [.lzma2LC4] : []
     }
 }
+
+struct CompressionTrial: Equatable {
+    let method: CompressionMethod
+    let preset: CompressionPreset
+    var requiredBudget: UInt64 { method.requiredBudget(for: preset) }
+
+    static func alternatives(for snapshot: InputSnapshot, preset: CompressionPreset,
+                             memoryBudgetBytes: UInt64) -> [CompressionTrial] {
+        let methods = CompressionMethod.alternatives(for: snapshot, preset: preset)
+        var trials = methods.map { CompressionTrial(method: $0, preset: preset) }
+        if let larger = preset.largerTrial(inputBytes: snapshot.totalBytes, memoryBudgetBytes: memoryBudgetBytes) {
+            trials.append(CompressionTrial(method: .lzma2, preset: larger))
+            if methods.contains(.lzma2LC4) {
+                trials.append(CompressionTrial(method: .lzma2LC4, preset: larger))
+            }
+        }
+        return trials
+    }
+}

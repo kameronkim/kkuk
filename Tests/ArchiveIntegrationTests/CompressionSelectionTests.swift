@@ -232,6 +232,36 @@ final class CompressionSelectionTests: XCTestCase {
         }
     }
 
+    func testRepeatedBlockBeyond64MiBUsesLargerDictionaryWithoutChangingFixedTrials() throws {
+        let larger = CompressionPreset(dictionaryMiB: 128)
+        try XCTSkipUnless(MemoryBudget.current() >= larger.estimatedMemoryBytes, "128 MiB dictionary requires 1664 MiB")
+        let block = try Data(contentsOf: input)
+        let binary = input.deletingLastPathComponent().appendingPathComponent("gap.bin")
+        try block.write(to: binary)
+        let file = try FileHandle(forWritingTo: binary)
+        try file.seek(toOffset: 65 * 1_048_576)
+        try file.write(contentsOf: block)
+        try file.close()
+        let snapshot = try InputScanner.scan(binary)
+        func compress(_ method: CompressionMethod?, _ size: CompressionPreset, _ expectedTrials: Int) throws -> Data {
+            var count = 0
+            let result = try ArchiveJob(engine: engine).executeBesideInput(
+                snapshot: snapshot, preset: size, method: method
+            ) { stage, _ in
+                if stage == .verifying { count += 1 }
+            }
+            defer { try? fm.removeItem(at: result.url) }
+            XCTAssertEqual(count, expectedTrials)
+            return try Data(contentsOf: result.url)
+        }
+        let small = try compress(.lzma2, preset, 1)
+        let large = try compress(.lzma2, larger, 1)
+        let largeLC4 = try compress(.lzma2LC4, larger, 1)
+        let automatic = try compress(nil, preset, 4)
+        XCTAssertLessThan(automatic.count, small.count)
+        XCTAssertEqual(automatic, large.count <= largeLC4.count ? large : largeLC4)
+    }
+
     func testListMismatchInOptionalTrialKeepsBaseline() throws {
         let baseline = try reference(.lzma2)
         let wrapper = try failingEngine(command: "l", ppmd: true, duplicatePath: true)

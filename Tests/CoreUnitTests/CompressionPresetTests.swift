@@ -1,8 +1,25 @@
 import XCTest
-import KkukCore
+@testable import KkukCore
 
 final class CompressionPresetTests: XCTestCase {
     private let mib: UInt64 = 1_048_576
+
+    func testLargerTrialRequiresLongerInputAndEnoughMemoryForTheNextStep() {
+        for size in [64, 128, 256, 512] {
+            let preset = CompressionPreset(dictionaryMiB: size)
+            let next = CompressionPreset(dictionaryMiB: size * 2)
+            let window = UInt64(size) * mib
+            let budget = next.estimatedMemoryBytes
+            XCTAssertNil(preset.largerTrial(inputBytes: window, memoryBudgetBytes: .max))
+            XCTAssertNil(preset.largerTrial(inputBytes: .max, memoryBudgetBytes: budget - 1))
+            XCTAssertEqual(preset.largerTrial(inputBytes: window + 1, memoryBudgetBytes: budget), next)
+            XCTAssertEqual(preset.largerTrial(inputBytes: .max, memoryBudgetBytes: .max), next)
+        }
+        for size in [16, 32, 1024] {
+            let preset = CompressionPreset(dictionaryMiB: size)
+            XCTAssertNil(preset.largerTrial(inputBytes: .max, memoryBudgetBytes: .max))
+        }
+    }
 
     func testBudgetThresholdsChooseLargestFittingDictionary() {
         let levels: [(Int, UInt64)] = [(16, 320), (32, 512), (64, 896), (128, 1664),

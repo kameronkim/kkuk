@@ -64,8 +64,9 @@ public final class ArchiveJob: Sendable {
         let nameLimit = try ArchiveFileAccess.nameLimit(directoryDescriptor: parent.descriptor)
         let initialDestination = try Self.numberedDestination(destination, number: 1, nameLimit: nameLimit)
         guard fm.isExecutableFile(atPath: engine.path) else { throw KkukError.engineUnavailable }
-        let primary = method ?? .lzma2
-        guard primary.requiredBudget(for: preset) <= MemoryBudget.current() else {
+        let primary = CompressionTrial(method: method ?? .lzma2, preset: preset)
+        let budget = MemoryBudget.current()
+        guard primary.requiredBudget <= budget else {
             throw KkukError.insufficientMemory
         }
         let temporaryName = ".kkuk-\(UUID().uuidString)"
@@ -107,13 +108,14 @@ public final class ArchiveJob: Sendable {
             inclusions = ["-i@" + temporary.appendingPathComponent("selected-paths.txt").path]
             selectionArguments = selectionArguments.filter { $0.contains("\r") }
         }
-        let alternatives = method == nil ? CompressionMethod.alternatives(for: snapshot, preset: preset) : []
+        let alternatives = method == nil
+            ? CompressionTrial.alternatives(for: snapshot, preset: preset, memoryBudgetBytes: budget) : []
         let count = 1 + alternatives.count
         let expectedPaths = snapshot.archivePaths
 
-        func trial(_ algorithm: CompressionMethod, name: String, index: Int) throws -> ArchiveCandidate {
+        func trial(_ settings: CompressionTrial, name: String, index: Int) throws -> ArchiveCandidate {
             let archive = temporary.appendingPathComponent(name)
-            let args = ["a", "-t7z"] + algorithm.arguments(for: preset) + [
+            let args = ["a", "-t7z"] + settings.method.arguments(for: settings.preset) + [
                 "-ms=\(solidBytes)b", "-mmt=2", "-mqs=on", "-sse", "-snl", "-ssp", "-spd",
                 "-sccUTF-8", "-scsUTF-8", "-bb0", "-bsp1", "-y"
             ] + exclusions + inclusions + ["--", archive.path] + selectionArguments
@@ -138,8 +140,8 @@ public final class ArchiveJob: Sendable {
         try checkSource()
         for (index, alternative) in alternatives.enumerated() {
             try runner.checkCancellation()
-            guard alternative.requiredBudget(for: preset) <= MemoryBudget.current(),
-                  best.hasSpaceForTrial(in: temporaryDescriptor) else { break }
+            guard best.hasSpaceForTrial(in: temporaryDescriptor) else { break }
+            guard alternative.requiredBudget <= MemoryBudget.current() else { continue }
             let name = "candidate-\(index).7z"
             var discard = name
             do {
