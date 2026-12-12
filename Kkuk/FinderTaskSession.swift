@@ -14,6 +14,7 @@ struct FinderCompressionRequest: Identifiable {
 struct FailedFinderRequest: Identifiable {
     let request: FinderCompressionRequest
     let reason: String
+    let relativePath: String?
     var id: UUID { request.id }
 }
 
@@ -46,10 +47,10 @@ struct FinderTaskSession {
         if let active { failures.removeAll { $0.id == active.id } }
         active = nil
     }
-    mutating func fail(reason: String?) {
+    mutating func fail(reason: String?, relativePath: String? = nil) {
         defer { active = nil }
         guard let active, let reason else { return }
-        let record = FailedFinderRequest(request: active, reason: reason)
+        let record = FailedFinderRequest(request: active, reason: reason, relativePath: relativePath)
         if let index = failures.firstIndex(where: { $0.id == active.id }) { failures[index] = record }
         else { failures.append(record) }
     }

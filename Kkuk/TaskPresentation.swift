@@ -21,6 +21,7 @@ enum TaskPresentation {
             case .systemRoot: key = "Choose a file or folder instead of the system root."
             case .unsupportedFileName: key = "Rename files containing line breaks, then choose the input again."
             case .unsupportedInput: key = "Choose a regular file or folder."
+            case .unsupportedEntry: key = "This folder contains an unsupported item."
             case .engineUnavailable: key = "Reinstall the app, then try again."
             case .unsafeDestination: key = "Move the source to a private folder, then try again."
             case .insufficientMemory: key = "Close other apps, then try again."
@@ -49,6 +50,17 @@ enum TaskPresentation {
             }
         }
         return L10n.text("Check the source and destination, then try again.")
+    }
+    static func unsupportedItemPath(_ failure: Error) -> String? {
+        guard let error = failure as? KkukError,
+              case .unsupportedEntry(let path) = error else { return nil }
+        // Only scanner-provided relative item names are eligible for details.
+        // Never fall back to localizedDescription or an engine transcript.
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.isEmpty,
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        return path
     }
     static func bytes(_ value: UInt64) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
