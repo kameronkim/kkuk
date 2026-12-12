@@ -169,6 +169,14 @@ def execute(command, timeout):
     return json.loads(stdout)
 
 
+def remove_stage(stage):
+    # Staging preserves directory permissions. Only relax owned directory
+    # copies for removal. Never chmod regular files or follow a staged link.
+    for directory, _, _ in os.walk(stage, topdown=True, followlinks=False):
+        os.chmod(directory, 0o700, follow_symlinks=False)
+    shutil.rmtree(stage)
+
+
 def clear_run_artifacts(stage, selected):
     # This directory is exclusively owned by this benchmark. Preserve its selected
     # input even when that input itself is named *.7z or .kkuk-*.
@@ -337,7 +345,7 @@ def benchmark(args):
                     clear_run_artifacts(stage, selected)
                     if row["status"] == "error": break
             finally:
-                shutil.rmtree(stage)
+                remove_stage(stage)
     write_json(output / "summary.json", {"runs": len(all_rows), "successful": sum(r["status"] == "ok" for r in all_rows),
         "skipped": sum(r["status"].startswith("skipped") for r in all_rows),
         "failed": sum(r["status"] in ["error", "timeout"] for r in all_rows),

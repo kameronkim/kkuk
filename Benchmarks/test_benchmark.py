@@ -108,6 +108,23 @@ class BenchmarkTests(unittest.TestCase):
                                capture_output=True, text=True).stdout.strip()
         self.assertTrue(not state or state.startswith("Z"), state)
 
+    def testCleanupRestoresOnlyStagedDirectoryAccess(self):
+        stage = self.root / "stage"
+        sub = stage / "read-only"
+        sub.mkdir(parents=True)
+        (sub / "item").write_text("copy")
+        outside = self.root / "original"
+        outside.mkdir()
+        (outside / "item").write_text("preserve")
+        (sub / "link").symlink_to(outside)
+        outside.chmod(0o555)
+        sub.chmod(0o555)
+        bench.remove_stage(stage)
+        self.assertFalse(stage.exists())
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o555)
+        self.assertEqual((outside / "item").read_text(), "preserve")
+        outside.chmod(0o755)
+
     def testTimeoutStopsOwnedWorker(self):
         with self.assertRaises(subprocess.TimeoutExpired):
             bench.execute([sys.executable, "-B", "-c", "import time; time.sleep(30)"], 0.05)
