@@ -83,47 +83,11 @@ public final class ArchiveJob: Sendable {
         defer { parent.removeTemporary(temporaryDescriptor, name: temporaryName); close(temporaryDescriptor) }
         try ArchiveFileAccess.restrictAccess(descriptor: temporaryDescriptor, directory: true)
         try parent.verify()
-        // Explicit solid limit covers this input; two threads avoid independent block parallelism.
-        let solidBytes = max(snapshot.totalBytes + 1_073_741_824, 1_073_741_824)
-        var exclusions: [String] = []
-        if !snapshot.excludedPaths.isEmpty {
-            // Keep the process argument count constant even for thousands of sockets.
-            // Outer quotes preserve leading/trailing spaces and literal quotes in names.
-            let list = temporary.appendingPathComponent("excluded-paths.txt")
-            let contents = snapshot.excludedPaths.map { "\"" + $0 + "\"" }.joined(separator: "\n") + "\n"
-            try ArchiveFileAccess.writePrivateList(contents, directoryDescriptor: temporaryDescriptor)
-            exclusions = ["-x@" + list.path]
-        }
-        var inclusions: [String] = []
-        // Root entries retain the filesystem spelling; URL components may normalize it.
-        var selectionArguments = snapshot.entries.filter { !$0.path.contains("/") }.map { "./" + $0.path }
-        if selectionArguments.contains(where: { !$0.contains("\r") }) {
-            // A UTF-8 list preserves the on-disk Unicode spelling: Foundation can
-            // normalize process arguments. It also avoids command-line size limits.
-            // Icon\r cannot go through a line-delimited list. At most one exists
-            // among selections in the same parent, so pass that name as an argument.
-            let listedSelections = selectionArguments.filter { !$0.contains("\r") }
-            let contents = listedSelections.map { "\"" + $0 + "\"" }.joined(separator: "\n") + "\n"
-            try ArchiveFileAccess.writePrivateList(contents, directoryDescriptor: temporaryDescriptor, name: "selected-paths.txt")
-            inclusions = ["-i@" + temporary.appendingPathComponent("selected-paths.txt").path]
-            selectionArguments = selectionArguments.filter { $0.contains("\r") }
-        }
+        let selection = try ArchiveSelection(snapshot: snapshot, temporary: temporary, descriptor: temporaryDescriptor)
         let alternatives = method == nil
             ? CompressionTrial.alternatives(for: snapshot, preset: preset, memoryBudgetBytes: budget) : []
         let count = 1 + alternatives.count
         let expectedPaths = snapshot.archivePaths
-
-        func trial(_ settings: CompressionTrial, name: String, index: Int) throws -> ArchiveCandidate {
-            let archive = temporary.appendingPathComponent(name)
-            let args = ["a", "-t7z"] + settings.method.arguments(for: settings.preset) + [
-                "-ms=\(solidBytes)b", "-mmt=2", "-mqs=on", "-sse", "-snl", "-ssp", "-spd",
-                "-sccUTF-8", "-scsUTF-8", "-bb0", "-bsp1", "-y"
-            ] + exclusions + inclusions + ["--", archive.path] + selectionArguments
-            return try compressAndVerify(arguments: args, archive: archive, directory: temporaryDescriptor,
-                                         parent: parent, expectedPaths: expectedPaths) { stage, value in
-                progress(stage, value.map { (Double(index) + $0) / Double(count) })
-            }
-        }
 
         func checkSource() throws {
             try runner.checkCancellation()
@@ -134,8 +98,35 @@ public final class ArchiveJob: Sendable {
             guard current.entries == snapshot.entries else { throw KkukError.sourceChanged }
         }
 
+        func trial(_ settings: CompressionTrial, name: String, index: Int) throws -> ArchiveCandidate {
+            let archive = temporary.appendingPathComponent(name)
+            let passes = settings.deferredFiles == nil ? 1.0 : 2.0
+            func add(updating partial: ArchiveCandidate? = nil) throws -> ArchiveCandidate {
+                let start = partial == nil ? 0.0 : 1.0
+                return try compress(settings, archive: archive, selection: selection, parent: parent, updating: partial) {
+                    progress(.compressing, (Double(index) + (start + $0) / passes) / Double(count))
+                }
+            }
+            let candidate: ArchiveCandidate
+            if let deferred = settings.deferredFiles {
+                let partial = try add()
+                try checkSource()
+                // 7zz rewrites the partial archive to a separate file on update.
+                guard settings.requiredBudget <= MemoryBudget.current() else { throw KkukError.insufficientMemory }
+                guard partial.hasSpaceForTrial(in: temporaryDescriptor, adding: deferred.bytes) else {
+                    throw CocoaError(.fileWriteOutOfSpace)
+                }
+                candidate = try add(updating: partial)
+            } else {
+                candidate = try add()
+            }
+            try verify(candidate, archive: archive, directory: temporaryDescriptor,
+                       parent: parent, expectedPaths: expectedPaths, progress: progress)
+            return candidate
+        }
+
         // A failed baseline is a failed job. Only a verified, strictly smaller
-        // optional trial may replace it. Keep at most two temporary archives.
+        // optional trial may replace it. Never update the current best in place.
         var best = try trial(primary, name: "result.7z", index: 0)
         try checkSource()
         for (index, alternative) in alternatives.enumerated() {
@@ -150,9 +141,13 @@ public final class ArchiveJob: Sendable {
                     discard = best.name
                     best = candidate
                 }
-            } catch KkukError.engineFailed, KkukError.archiveContentsMismatch {
-                // The optional encoder or its integrity/listing check failed.
-                // Cancellation, source changes and destination errors stay fatal.
+            } catch KkukError.engineFailed, KkukError.archiveContentsMismatch,
+                    KkukError.insufficientMemory, CocoaError.fileWriteOutOfSpace {
+                // Discard an incomplete optional archive. Cancellation, source
+                // changes and unsafe destination errors still abort the job.
+            } catch let error as NSError where error.domain == NSPOSIXErrorDomain &&
+                (error.code == Int(ENOSPC) || error.code == Int(EDQUOT)) {
+                // Creating a pass-specific path list can fail before 7zz starts.
             }
             if unlinkat(temporaryDescriptor, discard, 0) != 0 && errno != ENOENT {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
@@ -180,16 +175,28 @@ public final class ArchiveJob: Sendable {
         return ArchiveResult(url: finalURL, originalBytes: snapshot.totalBytes, archiveBytes: best.size)
     }
 
-    private func compressAndVerify(arguments: [String], archive: URL, directory: Int32,
-                                   parent: PinnedDestinationDirectory, expectedPaths: Set<String>,
-                                   progress: (ArchiveStage, Double?) -> Void) throws -> ArchiveCandidate {
-        progress(.compressing, 0)
+    private func compress(_ trial: CompressionTrial, archive: URL, selection: ArchiveSelection,
+                          parent: PinnedDestinationDirectory, updating partial: ArchiveCandidate?,
+                          progress: (Double) -> Void) throws -> ArchiveCandidate {
+        try runner.checkCancellation()
+        let args = try selection.arguments(for: trial, archive: archive, updating: partial != nil)
+        progress(0)
         try parent.verify()
-        var progressParser = CompressionProgressParser()
-        try runner.run(executable: engine, arguments: arguments, directory: parent.url, output: { chunk in
-            if let value = progressParser.consume(chunk) { progress(.compressing, value) }
-        })
-        let candidate = try ArchiveCandidate(directory: directory, name: archive.lastPathComponent)
+        try partial?.verifyUnchanged(in: selection.descriptor)
+        var parser = CompressionProgressParser()
+        var last = 0.0
+        try runner.run(executable: engine, arguments: args, directory: parent.url) { chunk in
+            if let value = parser.consume(chunk), value > last {
+                last = value
+                progress(value)
+            }
+        }
+        return try ArchiveCandidate(directory: selection.descriptor, name: archive.lastPathComponent)
+    }
+
+    private func verify(_ candidate: ArchiveCandidate, archive: URL, directory: Int32,
+                        parent: PinnedDestinationDirectory, expectedPaths: Set<String>,
+                        progress: (ArchiveStage, Double?) -> Void) throws {
         progress(.verifying, nil)
         try parent.verify()
         try runner.run(executable: engine, arguments: ["t", "-spd", "-sccUTF-8", "-bsp0", "--", archive.path])
@@ -206,6 +213,5 @@ public final class ArchiveJob: Sendable {
         }
         try parent.verify()
         try candidate.verifyUnchanged(in: directory)
-        return candidate
     }
 }

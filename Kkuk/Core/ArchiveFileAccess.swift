@@ -183,10 +183,10 @@ struct ArchiveCandidate {
     }
 
     // An estimate, not a reservation. The engine can still fail if a trial grows.
-    func hasSpaceForTrial(in directory: Int32) -> Bool {
+    func hasSpaceForTrial(in directory: Int32, adding bytes: UInt64 = 0) -> Bool {
         var volume = statfs()
         guard fstatfs(directory, &volume) == 0, volume.f_bsize > 0 else { return false }
-        return volume.f_bavail > size / UInt64(volume.f_bsize)
+        return volume.f_bavail > (size + bytes) / UInt64(volume.f_bsize)
     }
 
     func verifyUnchanged(in directory: Int32) throws {
