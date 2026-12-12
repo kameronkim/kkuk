@@ -186,8 +186,10 @@ final class AppModel: ObservableObject {
                 try job.runner.checkCancellation()
                 // Automatic Finder jobs just scanned; manual starts need fresh metadata.
                 let current = try freshSnapshot ?? InputScanner.scanInputs(inputs) { try job.runner.checkCancellation() }
-                let preset = CompressionPreset.select(inputBytes: current.totalBytes, memoryBudgetBytes: memoryBudget())
+                let budget = memoryBudget()
+                let preset = CompressionPreset.select(inputBytes: current.totalBytes, memoryBudgetBytes: budget)
                 DispatchQueue.main.async { self.snapshot = current; self.preset = preset }
+                guard preset.estimatedMemoryBytes <= budget else { throw KkukError.insufficientMemory }
                 let result = try job.executeBesideInput(snapshot: current, preset: preset) { stage, value in
                     DispatchQueue.main.async {
                         guard self.job === job, !self.cancellationRequested else { return }

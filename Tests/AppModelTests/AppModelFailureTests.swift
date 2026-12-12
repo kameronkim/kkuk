@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import KkukCore
 @testable import Kkuk
 
 private final class RetryBudget: @unchecked Sendable {
@@ -64,6 +65,54 @@ final class AppModelFailureTests: XCTestCase {
         XCTAssertTrue(model.canFinishSession)
         XCTAssertEqual(completions, 1)
         XCTAssertEqual(try Data(contentsOf: a), newData)
+    }
+
+    @MainActor func testManualStartRechecksBudgetAfterPreview() async throws {
+        let root = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let input = root.appendingPathComponent("manual.txt")
+        try Data("manual".utf8).write(to: input)
+        let budget = RetryBudget()
+        let model = AppModel(engine: try engine(), memoryBudget: { budget.current() })
+        model.analyze(input)
+        try await until { !model.busy }
+        XCTAssertEqual(model.preset?.dictionaryMiB, 64)
+        budget.change(to: 512 * 1_048_576)
+        model.start()
+        try await until { !model.busy }
+        XCTAssertNil(model.error)
+        XCTAssertNotNil(model.result)
+        XCTAssertEqual(model.preset?.dictionaryMiB, 32)
+    }
+
+    @MainActor func testQueuedBudgetDropBlocksEngineAndRetryUsesRecoveredBudget() async throws {
+        let root = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appendingPathComponent("first.txt")
+        let second = root.appendingPathComponent("second.txt")
+        let data = Data("preserve".utf8)
+        try data.write(to: first)
+        try data.write(to: second)
+        let budget = RetryBudget()
+        let model = AppModel(engine: try engine(), memoryBudget: { budget.current() })
+        let minimum: UInt64 = 320 * 1_048_576
+        model.onTaskFinished = { budget.change(to: minimum - 1) }
+        XCTAssertTrue(model.enqueueFinderInputs([first]))
+        XCTAssertTrue(model.enqueueFinderInputs([second]))
+        let queued = try XCTUnwrap(model.pendingFinderRequests.first)
+        try await until { !model.busy }
+        model.onTaskFinished = nil
+        let failure = try XCTUnwrap(model.failedFinderRequests.first)
+        XCTAssertEqual(failure.id, queued.id)
+        XCTAssertEqual(model.error, TaskPresentation.userFacingError(KkukError.insufficientMemory))
+        XCTAssertEqual(try Set(FileManager.default.contentsOfDirectory(atPath: root.path)),
+                       ["first.txt", "first.txt.7z", "second.txt"])
+        budget.change(to: minimum)
+        XCTAssertTrue(model.retryFailedFinderRequest(id: failure.id))
+        try await until { !model.busy }
+        XCTAssertNil(model.error)
+        XCTAssertTrue(model.failedFinderRequests.isEmpty)
+        XCTAssertEqual(model.result?.url.lastPathComponent, "second.txt.7z")
+        XCTAssertEqual(model.preset?.dictionaryMiB, 16)
+        XCTAssertEqual(try Data(contentsOf: second), data)
     }
 
     @MainActor func testRetryRescansChangedSourceAndRecalculatesMemory() async throws {
