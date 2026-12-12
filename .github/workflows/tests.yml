@@ -1,4 +1,4 @@
-name: Finder task tests
+name: Kkuk CI
 
 on:
   push:
@@ -13,27 +13,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  session:
-    name: Foundation state transitions
+  tests:
+    name: Build and test on macOS 26
     runs-on: macos-26
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check English and Korean strings
+        run: python3 Scripts/check-localizations.py
       - name: Test scanner and path parser without 7-Zip
         run: bash Scripts/test.sh core-unit
       - name: Test production session logic without AppKit or 7-Zip
         run: bash Scripts/test.sh session
 
-  app-model:
-    name: macOS AppModel integration
-    runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: Download and verify 7-Zip 26.03
         shell: bash
         run: |
