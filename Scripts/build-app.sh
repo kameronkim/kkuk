@@ -16,7 +16,7 @@ if [[ "$version" != *'7-Zip (z) 26.03'* ]]; then
     echo '이 버전은 7zz 26.03으로 검증합니다. 엔진 버전을 확인해 주세요.' >&2
     exit 1
 fi
-swift build --package-path "$root" --cache-path "$root/.build/swiftpm-cache" -c release >&2
+swift build --package-path "$root" --cache-path "$root/.build/swiftpm-cache" --force-resolved-versions -c release >&2
 binary_dir="$(swift build --package-path "$root" --cache-path "$root/.build/swiftpm-cache" -c release --show-bin-path)"
 # Keep earlier builds and the existing dist/Kkuk.app intact.
 mkdir -p "$root/dist"
