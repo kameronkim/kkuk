@@ -23,6 +23,8 @@ jobs:
           persist-credentials: false
       - name: Check English and Korean strings
         run: python3 Scripts/check-localizations.py
+      - name: Test benchmark driver
+        run: python3 -m unittest discover -s Benchmarks
       - name: Test scanner and path parser without 7-Zip
         run: bash Scripts/test.sh core-unit
       - name: Test production session logic without AppKit or 7-Zip
