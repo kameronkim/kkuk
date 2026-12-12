@@ -264,7 +264,7 @@ final class CompressionTests: XCTestCase {
         var cancellationStarted: ContinuousClock.Instant?
         var cancelledAfterLaunch = false
         XCTAssertThrowsError(try job.executeBesideInput(snapshot: snapshot, preset: preset(snapshot)) { stage, progress in
-            if stage == .compressing, progress == 0.1, !cancelledAfterLaunch {
+            if stage == .compressing, (progress ?? 0) > 0, !cancelledAfterLaunch {
                 cancelledAfterLaunch = true
                 cancellationStarted = clock.now
                 job.cancel()

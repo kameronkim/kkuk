@@ -46,7 +46,7 @@ final class ArchivePathIntegrationTests: XCTestCase {
         let text = """
         #!/bin/sh
         set -eu
-        if [ "$1" = a ]; then
+        if [ "$1" = a ] && [ "$3" = "-m0=lzma2" ]; then
           printf '%s\\0' "$@" > \(quote(capture.appendingPathComponent("argv").path))
           for arg in "$@"; do
             case "$arg" in

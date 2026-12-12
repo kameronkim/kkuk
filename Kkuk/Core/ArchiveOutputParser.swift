@@ -36,6 +36,7 @@ struct ArchivePathParser {
     private var pending = Data()
     private var discarding = false
     private var paths: Set<String> = []
+    private(set) var hasDuplicates = false
     private let prefix = Data("Path = ".utf8)
 
     mutating func consume(_ chunk: Data) {
@@ -55,7 +56,8 @@ struct ArchivePathParser {
         if !discarding, pending.starts(with: prefix) {
             // The bundled macOS engine emits LF; a trailing CR can belong to Icon\r.
             if lineEnding == .crlf && pending.last == 13 { pending.removeLast() }
-            paths.insert(String(decoding: pending.dropFirst(prefix.count), as: UTF8.self))
+            let path = String(decoding: pending.dropFirst(prefix.count), as: UTF8.self)
+            if !paths.insert(path).inserted { hasDuplicates = true }
         }
         pending.removeAll(keepingCapacity: true)
         discarding = false
