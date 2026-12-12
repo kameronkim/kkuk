@@ -1,0 +1,44 @@
+name: Kkuk CI
+
+on:
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Build and test on macOS 26
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check English and Korean strings
+        run: python3 Scripts/check-localizations.py
+      - name: Test scanner and path parser without 7-Zip
+        run: bash Scripts/test.sh core-unit
+      - name: Test production session logic without AppKit or 7-Zip
+        run: bash Scripts/test.sh session
+
+      - name: Download and verify 7-Zip 26.03
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/kkuk-7zip"
+          archive="$RUNNER_TEMP/kkuk-7zip/7z2603-mac.tar.xz"
+          curl --fail --location --retry 3 --output "$archive" \
+            https://github.com/ip7z/7zip/releases/download/26.03/7z2603-mac.tar.xz
+          printf '%s  %s\n' '5ca87677072c59f5602e5c49baa27d4694bacd2259b4e507f0094249d4281480' "$archive" | shasum -a 256 -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP/kkuk-7zip" 7zz
+          echo "KKUK_7ZZ_PATH=$RUNNER_TEMP/kkuk-7zip/7zz" >> "$GITHUB_ENV"
+      - name: Test archive paths and extracted contents with real 7-Zip
+        run: bash Scripts/test.sh core-integration
+      - name: Test real AppModel and compression integration
+        run: bash Scripts/test.sh app-model
