@@ -18,8 +18,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var busy = false
     @Published var acceptsNewInput = true
     @Published private(set) var status = ""
-    var detail: String { result.map(TaskPresentation.resultDetail) ?? "" }
-    @Published private(set) var progress: Double?
+    @Published private(set) var feedback: ArchiveProgress?
+    var progress: Double? { feedback?.fraction }
     @Published private(set) var error: String?
     @Published private(set) var errorRelativePath: String?
     private var errorFinderRequestID: UUID?
@@ -142,7 +142,7 @@ final class AppModel: ObservableObject {
         errorFinderRequestID = nil
         errorRelativePath = nil
         busy = true; error = nil; result = nil; snapshot = nil; preset = nil
-        status = ""; progress = nil
+        status = ""; feedback = nil
         let memoryBudget = self.memoryBudget
         DispatchQueue.global(qos: .userInitiated).async {
             do {
@@ -178,7 +178,7 @@ final class AppModel: ObservableObject {
         continuesQueueAfterCancellation = false
         errorFinderRequestID = nil
         errorRelativePath = nil
-        busy = true; error = nil; result = nil; progress = nil
+        busy = true; error = nil; result = nil; feedback = nil
         status = L10n.text("Preparing compression")
         let memoryBudget = self.memoryBudget
         DispatchQueue.global(qos: .userInitiated).async {
@@ -190,23 +190,19 @@ final class AppModel: ObservableObject {
                 let preset = CompressionPreset.select(inputBytes: current.totalBytes, memoryBudgetBytes: budget)
                 DispatchQueue.main.async { self.snapshot = current; self.preset = preset }
                 guard preset.estimatedMemoryBytes <= budget else { throw KkukError.insufficientMemory }
-                let result = try job.executeBesideInput(snapshot: current, preset: preset) { stage, value in
+                let result = try job.executeBesideInput(snapshot: current, preset: preset, onProgress: { event in
                     DispatchQueue.main.async {
                         guard self.job === job, !self.cancellationRequested else { return }
-                        self.progress = value
-                        switch stage {
-                        case .compressing: self.status = L10n.text("Kkuk is compressing")
-                        case .verifying: self.status = L10n.text("Verifying archive")
-                        case .checkingContents: self.status = L10n.text("Checking archive contents")
-                        case .finished: break
-                        }
+                        if self.feedback != event { self.feedback = event }
+                        let status = TaskPresentation.status(for: event)
+                        if self.status != status { self.status = status }
                     }
-                }
+                })
                 DispatchQueue.main.async {
                     self.cancellationRequested = false
                     self.continuesQueueAfterCancellation = false
                     self.finderSession.succeed()
-                    self.result = result; self.busy = false; self.job = nil; self.progress = nil
+                    self.result = result; self.busy = false; self.job = nil; self.feedback = nil
                     self.status = L10n.text("Compression and verification complete")
                     self.onTaskFinished?()
                     if self.resumeFinderQueue() { return }
@@ -240,7 +236,7 @@ final class AppModel: ObservableObject {
     func fail(_ failure: Error) {
         scanGaugeTask?.cancel(); scanGaugeTask = nil
         showsScanGauge = false
-        busy = false; scanning = false; progress = nil; job = nil; scanRunner = nil
+        busy = false; scanning = false; feedback = nil; job = nil; scanRunner = nil
         let continueQueue = continuesQueueAfterCancellation
         continuesQueueAfterCancellation = false
         cancellationRequested = false

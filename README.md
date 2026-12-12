@@ -2,7 +2,7 @@
 
 **Press down. Pack smaller.**
 
-A macOS app for compressing a file or folder into a 7z archive. Kkuk automatically chooses a high-compression preset based on input size and available memory—no settings needed.
+A macOS app for compressing a file or folder into a 7z archive. Kkuk chooses the compression method automatically.
 
 [한국어 설명서](README.ko.md)
 
@@ -12,7 +12,7 @@ Open `Kkuk.app` on an Apple Silicon Mac running macOS 26 or later. No separate 7
 
 1. Drop a file or folder into the window, or click to choose one.
 2. Select **Compress**.
-3. When finished, select **Show in Finder**.
+3. Check how much space you saved. Select **Result details** to compare sizes by method or **Show in Finder** to locate the archive.
 
 Right-click files or folders in Finder and choose **Compress with Kkuk** to start compression immediately in a compact progress window.
 

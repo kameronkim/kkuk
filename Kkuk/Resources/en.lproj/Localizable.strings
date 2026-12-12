@@ -2,8 +2,6 @@
 "%@ · %@ file" = "%@ · %@ file";
 "%@ · %@ files" = "%@ · %@ files";
 "About Kkuk" = "About Kkuk";
-"Applied automatically" = "Applied automatically";
-"Based on input size and available memory." = "Based on input size and available memory.";
 "Cancel" = "Cancel";
 "Cancel current task" = "Cancel current task";
 "Cancel and Quit" = "Cancel and Quit";
@@ -15,7 +13,6 @@
 "Checking archive contents" = "Checking archive contents";
 "Checking size and file count…" = "Checking size and file count…";
 "Checking size…" = "Checking size…";
-"Checking…" = "Checking…";
 "Choose" = "Choose";
 "Choose File or Folder…" = "Choose File or Folder…";
 "Choose a file or folder instead of the system root." = "Choose a file or folder instead of the system root.";
@@ -33,22 +30,16 @@
 "Could not compress." = "Could not compress.";
 "Could not read file information." = "Could not read file information.";
 "Drop a file or folder here" = "Drop a file or folder here";
-"Empty item archived" = "Empty item archived";
-"Extra-large high compression" = "Extra-large high compression";
 "File" = "File";
 "Finish making changes to the source, then compress again." = "Finish making changes to the source, then compress again.";
 "Free up disk space, then try again." = "Free up disk space, then try again.";
 "In progress" = "In progress";
 "Keep Working" = "Keep Working";
 "Kkuk" = "Kkuk";
-"Kkuk is compressing" = "Kkuk is compressing";
-"Large high compression" = "Large high compression";
 "Licenses are included in the app’s Resources/Licenses folder." = "Licenses are included in the app’s Resources/Licenses folder.";
-"Maximum high compression" = "Maximum high compression";
 "Open Kkuk on GitHub" = "Open Kkuk on GitHub";
 "Or click to choose." = "Or click to choose.";
 "Preparing compression" = "Preparing compression";
-"Preset" = "Preset";
 "Press down. Pack smaller." = "Press down. Pack smaller.";
 "Progress" = "Progress";
 "Quit Kkuk" = "Quit Kkuk";
@@ -56,9 +47,6 @@
 "Reinstall the app, then try again." = "Reinstall the app, then try again.";
 "Rename files containing line breaks, then choose the input again." = "Rename files containing line breaks, then choose the input again.";
 "Show in Finder" = "Show in Finder";
-"Size increased slightly" = "Size increased slightly";
-"Small high compression" = "Small high compression";
-"Standard high compression" = "Standard high compression";
 "The original will be kept. Temporary archives will be removed before quitting." = "The original will be kept. Temporary archives will be removed before quitting.";
 "Verifying archive" = "Verifying archive";
 
@@ -93,3 +81,21 @@
 "Details" = "Details";
 "Show unsupported item" = "Show unsupported item";
 "Unsupported item" = "Unsupported item";
+
+"Method" = "Method";
+"Automatic" = "Automatic";
+"Compression result" = "Result";
+"Comparing methods" = "Comparing methods";
+"Compressing" = "Compressing";
+"Result details" = "Result details";
+"Verified" = "Verified";
+"Dictionary" = "Dictionary";
+"Size" = "Size";
+"Mixed compression" = "Mixed compression";
+"Compared with default" = "Compared with default";
+"LZMA2 (default)" = "LZMA2 (default)";
+"Smallest verified size: %@" = "Smallest verified size: %@";
+"%@ saved" = "%@ saved";
+"%@ larger" = "%@ larger";
+"Unchanged size" = "Unchanged size";
+"Empty input" = "Empty input";
