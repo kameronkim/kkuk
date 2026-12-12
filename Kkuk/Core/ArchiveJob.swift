@@ -49,14 +49,13 @@ public final class ArchiveJob: Sendable {
     }
     public func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
                                    progress: (ArchiveStage, Double?) -> Void = { _, _ in }) throws -> ArchiveResult {
-        try executeBesideInput(snapshot: snapshot, preset: preset, progress: progress,
-                               onRescanStart: {}, onRescanEnd: {})
+        try executeBesideInput(snapshot: snapshot, preset: preset, method: .lzma2, progress: progress)
     }
 
-    // Internal timing hooks keep the public progress stages and app UI unchanged.
+    // Benchmark trials use a fixed method and time exactly one archive.
     func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
-                            progress: (ArchiveStage, Double?) -> Void,
-                            onRescanStart: () -> Void, onRescanEnd: () -> Void) throws -> ArchiveResult {
+                            method: CompressionMethod, progress: (ArchiveStage, Double?) -> Void = { _, _ in },
+                            onRescanStart: () -> Void = {}, onRescanEnd: () -> Void = {}) throws -> ArchiveResult {
         let parentURL = snapshot.input.deletingLastPathComponent()
         let base = snapshot.inputs.count == 1 ? snapshot.input.lastPathComponent : parentURL.lastPathComponent
         let destination = parentURL.appendingPathComponent((base.isEmpty ? "Archive" : base) + ".7z")
@@ -65,7 +64,7 @@ public final class ArchiveJob: Sendable {
         let nameLimit = try ArchiveFileAccess.nameLimit(directoryDescriptor: parent.descriptor)
         let initialDestination = try Self.numberedDestination(destination, number: 1, nameLimit: nameLimit)
         guard fm.isExecutableFile(atPath: engine.path) else { throw KkukError.engineUnavailable }
-        guard preset.estimatedMemoryBytes <= MemoryBudget.current() else {
+        guard method.requiredBudget(for: preset) <= MemoryBudget.current() else {
             throw KkukError.insufficientMemory
         }
         let temporaryName = ".kkuk-\(UUID().uuidString)"
@@ -108,8 +107,8 @@ public final class ArchiveJob: Sendable {
             inclusions = ["-i@" + temporary.appendingPathComponent("selected-paths.txt").path]
             selectionArguments = selectionArguments.filter { $0.contains("\r") }
         }
-        let args = ["a", "-t7z", "-m0=lzma2", "-mx=9", "-md=\(preset.dictionaryMiB)m",
-                    "-mfb=273", "-ms=\(solidBytes)b", "-mmt=2", "-mqs=on", "-sse", "-snl", "-ssp", "-spd",
+        let args = ["a", "-t7z"] + method.arguments(for: preset) + [
+                    "-ms=\(solidBytes)b", "-mmt=2", "-mqs=on", "-sse", "-snl", "-ssp", "-spd",
                     "-sccUTF-8", "-scsUTF-8", "-bb0", "-bsp1", "-y"] + exclusions + inclusions + ["--", archive.path] + selectionArguments
         progress(.compressing, 0)
         try parent.verify()
