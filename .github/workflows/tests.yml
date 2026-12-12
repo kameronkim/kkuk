@@ -40,6 +40,11 @@ jobs:
           printf '%s  %s\n' '5ca87677072c59f5602e5c49baa27d4694bacd2259b4e507f0094249d4281480' "$archive" | shasum -a 256 -c -
           tar -xJf "$archive" -C "$RUNNER_TEMP/kkuk-7zip" 7zz
           echo "KKUK_7ZZ_PATH=$RUNNER_TEMP/kkuk-7zip/7zz" >> "$GITHUB_ENV"
+      - name: Compare compression methods and verify restored sources
+        run: |
+          python3 Benchmarks/benchmark.py run --dataset source=Kkuk/Core \
+            --engine "$KKUK_7ZZ_PATH" --methods ppmd16 lzma2-lc4 \
+            --repeats 1 --output "$RUNNER_TEMP/kkuk-comparison"
       - name: Test archive paths and extracted contents with real 7-Zip
         run: bash Scripts/test.sh core-integration
       - name: Test real AppModel and compression integration

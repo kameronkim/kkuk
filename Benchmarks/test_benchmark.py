@@ -20,6 +20,46 @@ class BenchmarkTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def testMethodSweepIncludesExactlyOneAutomaticBaseline(self):
+        self.assertEqual(bench.method_choices(["lzma2"], [128, 32, 128], 64),
+                         [("lzma2", 32), ("lzma2", 64), ("lzma2", 128)])
+        self.assertEqual(bench.method_choices(["ppmd16", "lzma2-lc4", "ppmd16"], [512], 32),
+                         [("lzma2", 32), ("lzma2-lc4", 32), ("ppmd16", 32)])
+        self.assertEqual(bench.method_choices(bench.METHODS, [64, 128], 64),
+                         [("lzma2", 64), ("lzma2", 128), ("lzma2-lc4", 64), ("ppmd16", 64)])
+
+    def testSavingsPairShuffledRowsByDatasetAndRepeat(self):
+        def row(dataset, repeat, method, size):
+            return dict(dataset=dataset, repeat=repeat, method=method, dictionary_mib=64,
+                        is_current_preset=method == "lzma2", status="ok", archive_bytes=size)
+        runs = [row("code", 1, "ppmd16", 60), row("zip", 1, "lzma2", 80),
+                row("code", 2, "ppmd16", 60), row("code", 2, "lzma2", 60),
+                row("zip", 1, "ppmd16", 100), row("code", 1, "lzma2", 100)]
+        rows = list(bench.comparison_rows(runs, 2))
+        trial = [r for r in rows if r["method"] == "ppmd16"]
+        self.assertEqual([r["saved_bytes"] for r in trial], [40, -20, 0])
+        self.assertEqual([r["saved_percent"] for r in trial], [40, -25, 0])
+        self.assertEqual([r["method"] for r in rows if r["smallest_verified"]],
+                         ["ppmd16", "lzma2", "lzma2"])
+
+    def testUnverifiedOrMissingCandidatesDoNotWin(self):
+        base = dict(dataset="docs", repeat=1, method="lzma2", dictionary_mib=64,
+                    is_current_preset=True, status="ok", archive_bytes=100)
+        trial = dict(base, method="ppmd16", dictionary_mib=None, is_current_preset=False, archive_bytes=70)
+        for status in ("error", "incomplete", "timeout"):
+            rows = list(bench.comparison_rows([base, dict(trial, status=status)], 2))
+            self.assertIsNone(rows[0]["smallest_verified"])
+            self.assertIsNone(rows[1]["saved_bytes"])
+        skipped = "skipped_insufficient_memory"
+        rows = list(bench.comparison_rows([base, dict(trial, status=skipped)], 2))
+        self.assertTrue(rows[0]["smallest_verified"])
+        self.assertIsNone(rows[1]["saved_percent"])
+        for group in ([trial], [dict(base, status=skipped), trial], [dict(base, status="error"), trial]):
+            for row in bench.comparison_rows(group, 2):
+                self.assertIsNone(row["smallest_verified"])
+                self.assertIsNone(row["saved_bytes"])
+        self.assertIsNone(next(bench.comparison_rows([base], 2))["smallest_verified"])
+
     def testMacTimeUnitsAndSeparateFootprint(self):
         path = self.root / "time"
         path.write_text(" 1.25 real 0.99 user 0.10 sys\n 123456 maximum resident set size\n 222222 peak memory footprint\n")
@@ -93,6 +133,32 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual((outputs[0] / "single-large/large.bin").stat().st_size, 1024 * 1024)
         self.assertEqual(sum(p.stat().st_size for p in (outputs[0] / "many-small").iterdir()), 1024 * 1024)
         self.assertEqual(sum(p.stat().st_size for p in (outputs[0] / "similar-files").iterdir()), 1024 * 1024)
+
+    def testRestorationRequiresExactContentsAndCleansTemporaryOutput(self):
+        source = self.root / "source"
+        source.mkdir()
+        (source / "empty").mkdir()
+        (source / "file.txt").write_bytes(b"original")
+        (source / "link").symlink_to("file.txt")
+        expected, _ = bench.full_manifest(source)
+        engine = self.root / "restore"
+        engine.write_text('#!/bin/sh\ncp -R "$6" "${4#-o}/"\n')
+        engine.chmod(0o700)
+        bench.verify_restoration(engine, source, expected, self.root, 5)
+        for mutation in ("contents", "target", "directory"):
+            if mutation == "contents":
+                (source / "file.txt").write_bytes(b"different")
+            elif mutation == "target":
+                (source / "file.txt").write_bytes(b"original")
+                (source / "link").unlink()
+                (source / "link").symlink_to("missing")
+            else:
+                (source / "link").unlink()
+                (source / "link").symlink_to("file.txt")
+                (source / "empty").rmdir()
+            with self.assertRaisesRegex(ValueError, "Restored paths"):
+                bench.verify_restoration(engine, source, expected, self.root, 5)
+            self.assertFalse((self.root / "restored").exists())
 
     def testCleanupRestoresOnlyStagedDirectoryAccess(self):
         stage = self.root / "stage"

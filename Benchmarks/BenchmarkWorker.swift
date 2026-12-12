@@ -56,7 +56,8 @@ struct BenchmarkWorker {
                 emit(try stage(URL(fileURLWithPath: args[1]), into: URL(fileURLWithPath: args[2])))
                 return
             }
-            guard args.count == 4, args[0] == "run", let dictionary = Int(args[3]),
+            guard args.count == 5, args[0] == "run", let dictionary = Int(args[3]),
+                  let method = CompressionMethod(rawValue: args[4]),
                   [16, 32, 64, 128, 256, 512, 1024].contains(dictionary) else {
                 throw NSError(domain: "Benchmark", code: 1,
                               userInfo: [NSLocalizedDescriptionKey: "Invalid worker arguments"])
@@ -67,8 +68,9 @@ struct BenchmarkWorker {
             let scanned = DispatchTime.now().uptimeNanoseconds
             let preset = CompressionPreset(dictionaryMiB: dictionary)
             var result = describe(snapshot)
-            result["estimated_memory_bytes"] = preset.estimatedMemoryBytes
-            guard preset.estimatedMemoryBytes <= MemoryBudget.current() else {
+            result["estimated_memory_bytes"] = method.requiredBudget(for: preset)
+            result["method"] = method.rawValue
+            guard method.requiredBudget(for: preset) <= MemoryBudget.current() else {
                 result["status"] = "skipped_insufficient_memory"; emit(result); return
             }
             func seconds(_ start: UInt64, _ end: UInt64) -> Double {
@@ -78,7 +80,7 @@ struct BenchmarkWorker {
             let start = DispatchTime.now().uptimeNanoseconds
             do {
                 let archive = try ArchiveJob(engine: engine).executeBesideInput(
-                    snapshot: snapshot, preset: preset,
+                    snapshot: snapshot, preset: preset, method: method,
                     progress: { stage, _ in
                         switch stage {
                         case .verifying: verifying = DispatchTime.now().uptimeNanoseconds
