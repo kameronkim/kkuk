@@ -1,4 +1,5 @@
 import AppKit
+import KkukCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -125,17 +126,8 @@ struct CompressionView: View {
                 .onHover { targetHovered = $0 }
                 .animation(.easeOut(duration: 0.14), value: targetHovered)
                 .accessibilityLabel(model.selectedInput == nil ? L10n.text("Choose a file or folder to compress") : L10n.text("Choose another file or folder"))
-            HStack(alignment: .top, spacing: 16) {
-                Text(L10n.text("Preset")).font(.system(size: 10, weight: .medium, design: .monospaced)).foregroundStyle(KkukTheme.secondary).frame(width: 78, alignment: .leading)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(presetValue).font(.system(size: 14, weight: .semibold))
-                        .contentTransition(.opacity)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: presetValue)
-                    Text(L10n.text("Based on input size and available memory.")).font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
-                }
-                Spacer()
-            }.padding(.top, 18)
-            Spacer(minLength: 16)
+            compressionInfo.frame(height: 44, alignment: .topLeading).padding(.top, 18)
+            Spacer(minLength: 0)
             operationArea
             footer
         }.padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 18)
@@ -155,9 +147,38 @@ struct CompressionView: View {
         guard model.scanning else { return L10n.text("Could not read file information.") }
         return model.selectedIsDirectory ? L10n.text("Checking size and file count…") : L10n.text("Checking size…")
     }
-    private var presetValue: String {
-        model.preset.map { L10n.presetName($0.dictionaryMiB) } ?? (model.scanning ? L10n.text("Checking…") : L10n.text("Applied automatically"))
+    private var compressionInfo: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(L10n.text(model.result == nil ? "Method" : "Compression result"))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(KkukTheme.secondary).frame(width: 78, alignment: .leading)
+            if let result = model.result {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(TaskPresentation.change(from: result.originalBytes, to: result.archiveBytes))
+                        .font(.system(size: 16, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                    Text(TaskPresentation.sizes(from: result.originalBytes, to: result.archiveBytes))
+                        .font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                }
+                .monospacedDigit()
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                CompressionDetailsButton(result: result)
+            } else {
+                Text(activeMethod).font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+        }
     }
+
+    private var activeMethod: String {
+        guard let event = model.feedback, !model.isCancelling else { return L10n.text("Automatic") }
+        let name = TaskPresentation.methodName(event.method)
+        guard let size = event.dictionaryMiB, event.method != .mixed else { return name }
+        return "\(name) · \(size) MiB"
+    }
+
     private var operationArea: some View {
         VStack(alignment: .leading, spacing: 0) {
             OperationDivider(busy: model.busy && (!model.scanning || model.showsScanGauge), progress: model.progress)
@@ -165,7 +186,10 @@ struct CompressionView: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
-                        if !model.status.isEmpty { Text(model.status).font(.system(size: 13, weight: .semibold)) }
+                        if !model.status.isEmpty {
+                            Text(model.status).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                                .lineLimit(1).layoutPriority(1)
+                        }
                         if model.hasFinderTasks { FinderQueueButton(model: model) }
                     }
                     if let error = model.error {
@@ -177,11 +201,22 @@ struct CompressionView: View {
                                 ErrorDetailsButton(relativePath: path).font(.system(size: 11))
                             }
                         }.foregroundStyle(KkukTheme.secondary)
-                    } else if !model.detail.isEmpty {
-                        Text(model.detail).font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
-                            .fixedSize(horizontal: false, vertical: true).lineLimit(2)
+                    } else if let result = model.result {
+                        HStack(spacing: 4) {
+                            Text(verbatim: result.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                            Text("·").accessibilityHidden(true)
+                            Text(TaskPresentation.methodName(result.selected.method)).fixedSize()
+                        }.font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
+                    } else if let best = model.feedback?.bestBytes, let snapshot = model.snapshot, !model.isCancelling {
+                        Text(TaskPresentation.sizes(from: snapshot.totalBytes, to: best))
+                            .font(.system(size: 11)).monospacedDigit().foregroundStyle(KkukTheme.secondary)
+                            .accessibilityLabel(L10n.format("Smallest verified size: %@", TaskPresentation.bytes(best)))
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
+                if let progress = model.progress, !model.isCancelling {
+                    Text("\(Int(progress * 100))%").font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(KkukTheme.secondary).accessibilityHidden(true)
+                }
                 Group {
                     if model.busy {
                         if model.canCancel { Button(L10n.text("Cancel"), action: model.cancelCurrentTask).buttonStyle(QuietActionStyle(secondary: true, focused: focusedControl == .operation)).disabled(!model.canCancelCurrentTask).help(L10n.text("Cancel current task")).accessibilityLabel(L10n.text("Cancel current task")) }

@@ -8,7 +8,11 @@ struct FinderProgressView: View {
     static func height(hasError: Bool) -> CGFloat { hasError ? 92 : 64 }
 
     private var status: String {
-        model.scanning && !model.isCancelling ? L10n.text("Checking input…") : model.status
+        if model.scanning && !model.isCancelling { return L10n.text("Checking input…") }
+        if let result = model.result {
+            return TaskPresentation.change(from: result.originalBytes, to: result.archiveBytes)
+        }
+        return model.status
     }
 
     var body: some View {
@@ -34,7 +38,7 @@ struct FinderProgressView: View {
                     .frame(height: 2)
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(status).font(.system(size: 11))
+                        Text(status).font(.system(size: 11)).monospacedDigit().lineLimit(1)
                         if let error = model.error {
                             HStack(alignment: .top, spacing: 6) {
                                 Text(error).font(.system(size: 10)).lineLimit(2)

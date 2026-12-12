@@ -63,18 +63,53 @@ enum TaskPresentation {
         return path
     }
     static func bytes(_ value: UInt64) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
+        if value < 1_000 { return exactBytes(value) }
+        return ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
     }
-    static func resultDetail(_ result: ArchiveResult) -> String {
-        let change: String
-        if result.originalBytes == 0 {
-            change = L10n.text("Empty item archived")
-        } else if result.archiveBytes > result.originalBytes {
-            change = L10n.text("Size increased slightly")
-        } else {
-            let percent = (1 - Double(result.archiveBytes) / Double(result.originalBytes)) * 100
-            change = L10n.format("%.1f%% smaller", percent)
+
+    static func exactBytes(_ value: UInt64) -> String {
+        "\(value.formatted()) B"
+    }
+
+    static func sizes(from original: UInt64, to archive: UInt64) -> String {
+        let before = bytes(original), after = bytes(archive)
+        // Rounding both sides to the same label can hide a real change.
+        if before == after && original != archive {
+            return "\(exactBytes(original)) → \(exactBytes(archive))"
         }
-        return "\(bytes(result.originalBytes)) → \(bytes(result.archiveBytes)) · \(change)"
+        return "\(before) → \(after)"
+    }
+
+    static func change(from original: UInt64, to archive: UInt64, exact: Bool = false) -> String {
+        if original == 0 { return L10n.text("Empty input") }
+        if original == archive { return L10n.text("Unchanged size") }
+        if archive > original { return L10n.format("%@ larger", bytes(archive - original)) }
+        let saved = original - archive
+        let amount = L10n.format("%@ saved", exact ? exactBytes(saved) : bytes(saved))
+        let percent = Double(saved) / Double(original) * 100
+        // Never round a real saving to 0.0% or a nonempty archive to 100.0%.
+        if percent < 0.05 || percent >= 99.95 { return amount }
+        return amount + " · " + L10n.format("%.1f%% smaller", percent)
+    }
+
+    static func status(for event: ArchiveProgress) -> String {
+        let label: String
+        switch event.stage {
+        case .compressing:
+            label = L10n.text(event.total > 1 ? "Comparing methods" : "Compressing")
+        case .verifying: label = L10n.text("Verifying archive")
+        case .checkingContents: label = L10n.text("Checking archive contents")
+        case .finished: return L10n.text("Compression and verification complete")
+        }
+        return event.total > 1 ? "\(label) · \(event.attempt)/\(event.total)" : label
+    }
+
+    static func methodName(_ method: ArchiveMethod) -> String {
+        switch method {
+        case .lzma2: return "LZMA2"
+        case .lzma2LC4: return "LZMA2 · lc=4"
+        case .ppmd16: return "PPMd 16"
+        case .mixed: return L10n.text("Mixed compression")
+        }
     }
 }
