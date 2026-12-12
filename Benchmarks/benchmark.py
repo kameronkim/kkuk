@@ -118,24 +118,51 @@ def option_fingerprint(path):
     return hashlib.sha256(json.dumps(normalized, ensure_ascii=False).encode()).hexdigest()
 
 
+def session_members(session):
+    # Foundation Process may put time and 7zz in a different process group.
+    # Only target live members of the session created by this invocation.
+    listing = subprocess.check_output(["/bin/ps", "-axo", "pid=,state="], text=True)
+    for line in listing.splitlines():
+        pid, state = line.split()[:2]
+        if state.startswith("Z"):
+            continue
+        try:
+            if os.getsid(int(pid)) == session:
+                yield int(pid)
+        except (ProcessLookupError, PermissionError):
+            continue
+
+
+def stop_worker(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + 5
+    while True:
+        process.poll()
+        members = list(session_members(process.pid))
+        if not members:
+            break
+        if time.monotonic() >= deadline:
+            raise OSError("Could not confirm benchmark session termination")
+        for pid in members:
+            try:
+                if os.getsid(pid) == process.pid:
+                    os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+    process.communicate(timeout=5)
+
+
 def execute(command, timeout):
-    # Kill only this owned process group on timeout/interrupt, including time/7zz.
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, start_new_session=True)
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-        finally:
-            # Descendants can outlive the worker; stop the owned group as well.
-            try: os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError: pass
-            process.communicate()
+        stop_worker(process)
         raise
     if process.returncode:
         raise RuntimeError((stderr or stdout)[-2000:])
@@ -300,7 +327,7 @@ def benchmark(args):
                             if args.keep_archives: shutil.move(str(archive), run / "archive.7z")
                             else: archive.unlink()
                     except subprocess.TimeoutExpired:
-                        row.update(status="timeout", error="Owned worker/engine process group terminated")
+                        row.update(status="timeout", error="Worker and engine session stopped")
                     except (ValueError, RuntimeError) as error:
                         row.update(status="error", error=str(error))
                         for field in ["archive_bytes", "archive_ratio", "reduction_percent", "elapsed_seconds", "verification"]:

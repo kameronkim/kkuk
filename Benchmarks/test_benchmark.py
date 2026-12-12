@@ -94,6 +94,20 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(sum(p.stat().st_size for p in (outputs[0] / "many-small").iterdir()), 1024 * 1024)
         self.assertEqual(sum(p.stat().st_size for p in (outputs[0] / "similar-files").iterdir()), 1024 * 1024)
 
+    def testTimeoutStopsSeparateEngineGroup(self):
+        # Mimic the separate group created by Foundation Process on macOS.
+        marker = self.root / "engine.pid"
+        child = ("import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                 f"open({str(marker)!r}, 'w').write(str(os.getpid())); time.sleep(10)")
+        worker = ("import os,subprocess,sys; "
+                  f"subprocess.run([sys.executable, '-c', {child!r}], preexec_fn=os.setpgrp)")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            bench.execute([sys.executable, "-c", worker], 1)
+        pid = int(marker.read_text())
+        state = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "state="],
+                               capture_output=True, text=True).stdout.strip()
+        self.assertTrue(not state or state.startswith("Z"), state)
+
     def testTimeoutStopsOwnedWorker(self):
         with self.assertRaises(subprocess.TimeoutExpired):
             bench.execute([sys.executable, "-B", "-c", "import time; time.sleep(30)"], 0.05)
