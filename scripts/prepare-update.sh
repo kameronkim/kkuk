@@ -18,7 +18,11 @@ swift package resolve --force-resolved-versions
 tools=".build/artifacts/sparkle/Sparkle/bin"
 account=Kkuk
 key="$("$tools/generate_keys" --account "$account" -p)"
-app="$(KKUK_UPDATE_PUBLIC_KEY="$key" scripts/build-app.sh)"
+if [[ "$(plutil -extract SUPublicEDKey raw "$source_plist")" != "$key" ]]; then
+  echo "The pinned update key does not match the Kkuk signing key." >&2
+  exit 1
+fi
+app="$(scripts/build-app.sh)"
 plist="$app/Contents/Info.plist"
 if [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" != "$version" ||
       "$(plutil -extract CFBundleVersion raw "$plist")" != "$build" ]]; then
