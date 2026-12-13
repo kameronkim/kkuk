@@ -115,8 +115,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard model.canChooseInput else { showServiceWindow(isNewRequest: false); return }
         if model.chooseInput() { showMainWindow() }
     }
+    func windowDidBecomeKey(_ notification: Notification) { appUpdater.showPendingResult() }
+    func windowDidDeminiaturize(_ notification: Notification) { appUpdater.showPendingResult() }
+    func applicationDidUnhide(_ notification: Notification) { appUpdater.showPendingResult() }
+    func windowDidEndSheet(_ notification: Notification) {
+        // AppKit may still report the old sheet as attached during this notification.
+        DispatchQueue.main.async { [weak self] in self?.appUpdater.showPendingResult() }
+    }
     private func showUpdateResult(_ result: AppUpdateResult) {
-        guard let window, window.isVisible, window.attachedSheet == nil, appUpdater.canUpdate else { return }
+        guard let window else { return }
         let alert = NSAlert()
         switch result {
         case .available(let release):
@@ -128,6 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         case .current:
             alert.messageText = L10n.text("Kkuk is up to date.")
+        case .incompatible:
+            alert.messageText = L10n.text("No updates are available for this Mac.")
         case .pendingUpdate:
             alert.messageText = L10n.text("A previous update is pending.")
             alert.addButton(withTitle: L10n.text("Check Again"))

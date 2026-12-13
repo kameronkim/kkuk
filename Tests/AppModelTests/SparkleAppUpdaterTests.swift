@@ -81,12 +81,13 @@ final class SparkleAppUpdaterTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         func probe(_ expected: AppUpdateResult, build: Int = 7, archive: String = "Kkuk.zip",
-                   signed: Bool = true, line: UInt = #line) throws {
+                   minimumSystem: String = "10.15", signed: Bool = true, line: UInt = #line) throws {
             let signature = try key.signature(for: Data(archive.utf8)).base64EncodedString()
             var xml = """
             <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
             <channel><item><enclosure url="\(address)/\(archive)" length="42" type="application/zip" sparkle:edSignature="\(signature)"/>
             <sparkle:version>\(build)</sparkle:version><sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>\(minimumSystem)</sparkle:minimumSystemVersion>
             </item></channel></rss>
             """
             if signed {
@@ -122,11 +123,12 @@ final class SparkleAppUpdaterTests: XCTestCase {
         XCTAssertFalse(driver.accept(try XCTUnwrap(observer.item)))
         XCTAssertEqual(driver.finish(error: nil), .recheck)
         try probe(.current, build: 6)
+        try probe(.incompatible, minimumSystem: "99.0")
         try probe(.unavailable, signed: false)
         var action: AppInstallOfferAction?
         try engine.install(release, offerKey: engine.cacheKey) { action = $0 }
         XCTAssertEqual(action, .recheck)
         let requests = try String(contentsOf: root.appendingPathComponent("requests"), encoding: .utf8)
-        XCTAssertEqual(requests.split(separator: "\n"), Array(repeating: "/appcast.xml", count: 4))
+        XCTAssertEqual(requests.split(separator: "\n"), Array(repeating: "/appcast.xml", count: 5))
     }
 }

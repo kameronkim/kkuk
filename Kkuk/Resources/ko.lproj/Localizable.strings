@@ -111,3 +111,4 @@
 "Couldn’t check for updates." = "업데이트를 확인할 수 없습니다.";
 "The update signature could not be verified." = "업데이트 서명을 확인할 수 없습니다.";
 "The update changed. Checking again." = "배포 파일이 변경되어 다시 확인합니다.";
+"No updates are available for this Mac." = "이 Mac에 설치할 수 있는 새 버전이 없습니다.";

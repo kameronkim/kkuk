@@ -169,6 +169,16 @@ final class SparkleAppUpdater: NSObject, AppUpdateEngine, SPUUpdaterDelegate {
         updater === self.updater && driver.accepted && installing != nil && canRelaunch?() == true
     }
 
+    private static func checkResult(for error: NSError) -> AppUpdateResult {
+        guard error.domain == SUSparkleErrorDomain, error.code == SUError.noUpdateError.rawValue,
+              let reason = error.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber else { return .unavailable }
+        switch SPUNoUpdateFoundReason(rawValue: reason.int32Value) {
+        case .onLatestVersion, .onNewerThanLatestVersion: return .current
+        case .systemIsTooOld, .systemIsTooNew, .hardwareDoesNotSupportARM64: return .incompatible
+        default: return .unavailable
+        }
+    }
+
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
         guard updater === self.updater else { return }
         freshItem = nil
@@ -183,8 +193,7 @@ final class SparkleAppUpdater: NSObject, AppUpdateEngine, SPUUpdaterDelegate {
             checking = nil
             if let error = error as NSError? {
                 offer = nil
-                result = error.domain == SUSparkleErrorDomain && error.code == SUError.noUpdateError.rawValue
-                    ? .current : .unavailable
+                result = Self.checkResult(for: error)
             } else if case .pendingUpdate = result {
                 // A retry must obtain its own signed offer instead of using an in-memory deferred item.
                 self.updater = makeUpdater()

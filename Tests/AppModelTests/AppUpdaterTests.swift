@@ -85,6 +85,54 @@ extension AppUpdaterTests {
         XCTAssertTrue(probe.requests.isEmpty)
     }
 
+    @MainActor func testSharedManualCheckReportsOnceAfterInputScan() async throws {
+        let probe = UpdateProbe()
+        probe.cacheKey = UUID().uuidString
+        let model = AppModel()
+        let updater = AppUpdater(model: model, engine: probe, preferences: .standard, version: "0.5.0", build: "7")
+        var alerts: [AppUpdateResult] = []
+        updater.onManualResult = { alerts.append($0) }
+        updater.checkOnLaunch(isDirect: true)
+        updater.checkForUpdates()
+        XCTAssertEqual(probe.checks, 1)
+        model.analyze(URL(fileURLWithPath: #filePath))
+        XCTAssertTrue(model.busy)
+        probe.reply?(.current)
+        XCTAssertFalse(updater.checking)
+        XCTAssertTrue(alerts.isEmpty)
+        let deadline = Date().addingTimeInterval(5)
+        while alerts.isEmpty && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(model.busy)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(alerts, [.current])
+        updater.showPendingResult()
+        XCTAssertEqual(alerts, [.current])
+    }
+
+    @MainActor func testManualResultWaitsForWindowAndIdleSession() async {
+        let probe = UpdateProbe()
+        probe.cacheKey = UUID().uuidString
+        let model = AppModel()
+        let updater = AppUpdater(model: model, engine: probe, preferences: .standard, version: "0.5.0", build: "7")
+        var visible = true
+        updater.addMenuItem(to: NSMenu()) { visible }
+        var alerts: [AppUpdateResult] = []
+        updater.onManualResult = { alerts.append($0) }
+        updater.checkForUpdates()
+        visible = false
+        probe.reply?(.incompatible)
+        XCTAssertTrue(alerts.isEmpty)
+        model.acceptsNewInput = false
+        visible = true
+        updater.showPendingResult()
+        XCTAssertTrue(alerts.isEmpty)
+        model.acceptsNewInput = true
+        updater.showPendingResult()
+        updater.showPendingResult()
+        XCTAssertEqual(alerts, [.incompatible])
+        XCTAssertFalse(updater.canInstall)
+    }
+
     @MainActor func testCachedOfferCannotInstallAndExpiresAfterOneDayOrBuildChange() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

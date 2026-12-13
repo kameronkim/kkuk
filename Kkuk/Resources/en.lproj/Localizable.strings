@@ -111,3 +111,4 @@
 "Couldn’t check for updates." = "Couldn’t check for updates.";
 "The update signature could not be verified." = "The update signature could not be verified.";
 "The update changed. Checking again." = "The update changed. Checking again.";
+"No updates are available for this Mac." = "No updates are available for this Mac.";
