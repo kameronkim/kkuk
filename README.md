@@ -8,7 +8,9 @@ A macOS app for compressing a file or folder into a 7z archive. Kkuk chooses the
 
 ## Getting started
 
-Open `Kkuk.app` on an Apple Silicon Mac running macOS 26 or later. No separate 7-Zip installation is needed. The app supports English and Korean, following your macOS language preference.
+Kkuk runs on Apple Silicon Macs with macOS 26 or later. Download the ZIP from [GitHub Releases](https://github.com/kameronkim/kkuk/releases/latest), unzip it, and move `Kkuk.app` to Applications. Open it from there.
+
+Kkuk includes 7-Zip and follows your macOS language preference for English or Korean.
 
 1. Drop a file or folder into the window, or click to choose one.
 2. Select **Compress**.
@@ -18,7 +20,9 @@ Right-click files or folders in Finder and choose **Compress with Kkuk** to star
 
 ## App updates
 
-Click a version number next to the Kkuk logo to read its release notes. Update-enabled builds check for a new version each time you open the app directly. Finder compression skips this check.
+If you use 0.4.2 or earlier, follow the installation steps above to replace your copy of Kkuk. Starting with 0.5.0, you can install updates from within the app.
+
+Kkuk checks for updates each time you open the app directly. Finder compression skips this check. Click a version number next to the Kkuk logo to read its release notes.
 
 Select **Update** to install the new version and relaunch Kkuk. Installation is disabled while compression tasks are outstanding. You can also choose **Kkuk → Check for Updates…**.
 
