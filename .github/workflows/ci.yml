@@ -1,0 +1,65 @@
+name: Kkuk CI
+
+on:
+  push:
+    branches: ['feature/**', develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  tests:
+    name: Build and test on macOS 26
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test benchmark driver
+        run: python3 -m unittest discover -s Benchmarks
+      - name: Download and verify 7-Zip 26.03
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/kkuk-7zip"
+          archive="$RUNNER_TEMP/kkuk-7zip/7z2603-mac.tar.xz"
+          curl --fail --location --retry 3 --output "$archive" \
+            https://github.com/ip7z/7zip/releases/download/26.03/7z2603-mac.tar.xz
+          printf '%s  %s\n' '5ca87677072c59f5602e5c49baa27d4694bacd2259b4e507f0094249d4281480' "$archive" | shasum -a 256 -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP/kkuk-7zip" 7zz
+          echo "KKUK_7ZZ_PATH=$RUNNER_TEMP/kkuk-7zip/7zz" >> "$GITHUB_ENV"
+      - name: Compare compression methods and verify restored sources
+        run: |
+          python3 Benchmarks/benchmark.py run --dataset source=Kkuk/Core \
+            --engine "$KKUK_7ZZ_PATH" --methods ppmd16 lzma2-lc4 \
+            --repeats 1 --output "$RUNNER_TEMP/kkuk-comparison"
+          python3 - "$RUNNER_TEMP/kkuk-comparison/results.csv" <<'PY'
+          import csv, sys
+          with open(sys.argv[1], newline="", encoding="utf-8") as results:
+              rows = list(csv.DictReader(results))
+          if sorted(row["method"] for row in rows) != ["lzma2", "lzma2-lc4", "ppmd16"]:
+              sys.exit("Expected one run for each of the three compression methods.")
+          for row in rows:
+              if row["status"] != "ok" or not row["verification"]:
+                  sys.exit(f'{row["method"]}: restoration not verified ({row["status"]})')
+          PY
+      - name: Run all Swift tests with an isolated volume for disk space failures
+        shell: bash
+        run: |
+          volume="$(mktemp -d /private/tmp/kkuk-volume.XXXXXXXX)"
+          image="$RUNNER_TEMP/kkuk-space.dmg"
+          hdiutil create -size 52m -fs HFS+ -volname KkukTest -layout NONE "$image"
+          hdiutil attach -nobrowse -noautoopen -mountpoint "$volume" "$image"
+          trap 'hdiutil detach "$volume" && rmdir "$volume"' EXIT
+          mkdir -m 700 "$volume/qa"
+          KKUK_QA_VOLUME="$volume/qa" swift test --force-resolved-versions
+      - name: Build and verify the release bundle and localizations
+        run: |
+          app="$(scripts/build-app.sh)"
+          scripts/verify-app.sh "$app"
+          git diff --exit-code -- Package.resolved

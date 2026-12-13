@@ -5,8 +5,6 @@
 
 # Local development files
 /Makefile
-/Tests/
-/Tools/
 /docs/
 
 # Optional local 7-Zip binary supplied at build time
@@ -14,3 +12,7 @@
 
 # macOS metadata
 .DS_Store
+
+# Python cache
+__pycache__/
+*.py[cod]

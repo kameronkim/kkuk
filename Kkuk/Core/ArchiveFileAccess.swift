@@ -161,3 +161,42 @@ enum ArchiveFileAccess {
         try handle.write(contentsOf: Data(contents.utf8))
     }
 }
+
+// Another engine invocation can run between verification and publication.
+// Retain the winning file's identity and reject a changed or replaced archive.
+struct ArchiveCandidate {
+    let name: String
+    private let metadata: stat
+    var size: UInt64 { UInt64(metadata.st_size) }
+
+    init(directory: Int32, name: String) throws {
+        let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        if fd < 0 && errno == ENOENT { throw KkukError.engineFailed(status: 2, details: "Missing archive") }
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(fd) }
+        try ArchiveFileAccess.restrictAccess(descriptor: fd, directory: false)
+        var value = stat()
+        guard fstat(fd, &value) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        guard value.st_size > 0 else { throw KkukError.engineFailed(status: 2, details: "Empty archive") }
+        self.name = name
+        self.metadata = value
+    }
+
+    // An estimate, not a reservation. The engine can still fail if a trial grows.
+    func hasSpaceForTrial(in directory: Int32, adding bytes: UInt64 = 0) -> Bool {
+        var volume = statfs()
+        guard fstatfs(directory, &volume) == 0, volume.f_bsize > 0 else { return false }
+        return volume.f_bavail > (size + bytes) / UInt64(volume.f_bsize)
+    }
+
+    func verifyUnchanged(in directory: Int32) throws {
+        var current = stat()
+        guard fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              current.st_dev == metadata.st_dev, current.st_ino == metadata.st_ino,
+              current.st_size == metadata.st_size,
+              current.st_ctimespec.tv_sec == metadata.st_ctimespec.tv_sec,
+              current.st_ctimespec.tv_nsec == metadata.st_ctimespec.tv_nsec else {
+            throw KkukError.sourceChanged
+        }
+    }
+}

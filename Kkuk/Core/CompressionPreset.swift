@@ -2,14 +2,24 @@ import Foundation
 import Darwin
 
 public struct CompressionPreset: Equatable, Sendable {
+    private static let choices = [16, 32, 64, 128, 256, 512, 1024]
     public let dictionaryMiB: Int
     public var estimatedMemoryBytes: UInt64 { Self.memoryEstimate(dictionaryMiB: dictionaryMiB) }
     private static func memoryEstimate(dictionaryMiB: Int) -> UInt64 {
         UInt64(dictionaryMiB * 12 + 128) * 1_048_576
     }
+    // Only a longer input can contain a match outside the current window.
+    // Never upgrade a low-memory fallback or exceed the supported 1 GiB ceiling.
+    func largerTrial(inputBytes: UInt64, memoryBudgetBytes: UInt64) -> CompressionPreset? {
+        guard dictionaryMiB >= 64, let larger = Self.choices.first(where: { $0 > dictionaryMiB }),
+              inputBytes > UInt64(dictionaryMiB) * 1_048_576 else { return nil }
+        let next = CompressionPreset(dictionaryMiB: larger)
+        return next.estimatedMemoryBytes <= memoryBudgetBytes ? next : nil
+    }
+
     public static func select(inputBytes: UInt64, memoryBudgetBytes: UInt64) -> CompressionPreset {
         let mib: UInt64 = 1_048_576
-        let choices = [64, 128, 256, 512, 1024]
+        // The two smallest dictionaries are fallbacks only. Keep the input-size defaults.
         let preferred: Int
         switch inputBytes {
         case ...(256 * mib): preferred = 64
@@ -18,7 +28,8 @@ public struct CompressionPreset: Equatable, Sendable {
         case ...(16384 * mib): preferred = 512
         default: preferred = 1024
         }
-        let fitted = choices.last { $0 <= preferred && memoryEstimate(dictionaryMiB: $0) <= memoryBudgetBytes } ?? 64
+        // Execution rejects budgets below the minimum.
+        let fitted = choices.last { $0 <= preferred && memoryEstimate(dictionaryMiB: $0) <= memoryBudgetBytes } ?? choices[0]
         return CompressionPreset(dictionaryMiB: fitted)
     }
 }
