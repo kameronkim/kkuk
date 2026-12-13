@@ -43,6 +43,15 @@ final class CompressionPresetTests: XCTestCase {
         }
     }
 
+    func testLargeInputFallsBackToASmallerDictionaryWithinBudget() {
+        let input = 20 * 1024 * mib
+        let budget = 4 * 1024 * mib
+        XCTAssertEqual(CompressionPreset.select(inputBytes: input, memoryBudgetBytes: 32 * 1024 * mib).dictionaryMiB, 1024)
+        let limited = CompressionPreset.select(inputBytes: input, memoryBudgetBytes: budget)
+        XCTAssertEqual(limited.dictionaryMiB, 256)
+        XCTAssertLessThanOrEqual(limited.estimatedMemoryBytes, budget)
+    }
+
     func testAmpleBudgetKeepsEveryInputBoundary() {
         let limits: [(UInt64, Int)] = [(256, 64), (1024, 128), (4096, 256), (16384, 512)]
         XCTAssertEqual(CompressionPreset.select(inputBytes: 0, memoryBudgetBytes: .max).dictionaryMiB, 64)

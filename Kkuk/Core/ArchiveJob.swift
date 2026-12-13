@@ -57,7 +57,8 @@ public final class ArchiveJob: Sendable {
         try parent.verify()
         let selection = try ArchiveSelection(snapshot: snapshot, temporary: temporary, descriptor: temporaryDescriptor)
         let alternatives = method == nil
-            ? CompressionTrial.alternatives(for: snapshot, preset: preset, memoryBudgetBytes: budget) : []
+            ? try CompressionTrial.alternatives(for: snapshot, in: parent, preset: preset, memoryBudgetBytes: budget,
+                                                checkCancellation: runner.checkCancellation) : []
         var count = 1 + alternatives.count
         var attempt = 0
         var trials: [ArchiveTrialResult] = []

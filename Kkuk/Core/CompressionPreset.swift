@@ -28,7 +28,7 @@ public struct CompressionPreset: Equatable, Sendable {
         case ...(16384 * mib): preferred = 512
         default: preferred = 1024
         }
-        // Selection also drives the preview. Execution rejects budgets below the minimum.
+        // Execution rejects budgets below the minimum.
         let fitted = choices.last { $0 <= preferred && memoryEstimate(dictionaryMiB: $0) <= memoryBudgetBytes } ?? choices[0]
         return CompressionPreset(dictionaryMiB: fitted)
     }
