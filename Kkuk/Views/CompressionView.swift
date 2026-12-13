@@ -3,81 +3,6 @@ import KkukCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum KkukTheme {
-    static let background = Color(red: 18 / 255, green: 25 / 255, blue: 33 / 255)
-    static let text = Color(red: 243 / 255, green: 247 / 255, blue: 252 / 255)
-    static let secondary = Color(red: 166 / 255, green: 181 / 255, blue: 199 / 255)
-    static let line = Color(red: 48 / 255, green: 65 / 255, blue: 85 / 255)
-    static let accent = Color(red: 117 / 255, green: 185 / 255, blue: 251 / 255)
-    static let githubURL = URL(string: "https://github.com/kameronkim/kkuk")!
-}
-
-struct InputRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-    }
-}
-
-struct QuietActionStyle: ButtonStyle {
-    var secondary = false
-    var focused = false
-    func makeBody(configuration: Configuration) -> some View {
-        ActionBody(configuration: configuration, secondary: secondary, focused: focused)
-    }
-    private struct ActionBody: View {
-        let configuration: ButtonStyle.Configuration
-        let secondary: Bool
-        let focused: Bool
-        @Environment(\.isEnabled) private var enabled
-        @State private var hovering = false
-        var body: some View {
-            configuration.label
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(enabled && (hovering || focused || configuration.isPressed) ? KkukTheme.accent : (secondary ? KkukTheme.secondary : KkukTheme.text))
-                .padding(.horizontal, 12).frame(minWidth: 96, minHeight: 32)
-                .background(configuration.isPressed ? KkukTheme.accent.opacity(0.1) : (hovering && enabled ? KkukTheme.accent.opacity(0.05) : Color.clear))
-                .overlay(RoundedRectangle(cornerRadius: 2).stroke(enabled && (hovering || focused) ? KkukTheme.accent : KkukTheme.line, lineWidth: focused ? 2 : 1))
-                .contentShape(RoundedRectangle(cornerRadius: 2))
-                .opacity(enabled ? 1 : 0.4)
-                .onHover { hovering = $0 }
-                .animation(.easeOut(duration: 0.14), value: hovering)
-        }
-    }
-}
-
-struct OperationDivider: View {
-    let busy: Bool
-    let progress: Double?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        GeometryReader { geometry in
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !busy || progress != nil || reduceMotion)) { context in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(KkukTheme.line).frame(height: 1)
-                    if busy {
-                        Group {
-                            if let progress {
-                                Rectangle().fill(KkukTheme.accent)
-                                    .frame(width: geometry.size.width * min(max(progress, 0), 1), height: 2)
-                            } else {
-                                let segment = min(60.0, geometry.size.width)
-                                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
-                                Rectangle().fill(KkukTheme.accent).frame(width: segment, height: 2)
-                                    .offset(x: reduceMotion ? (geometry.size.width - segment) / 2 : phase * (geometry.size.width + segment) - segment)
-                            }
-                        }.transition(.opacity)
-                    }
-                }.frame(width: geometry.size.width, height: 2).clipped()
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: busy)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.text("Progress"))
-        .accessibilityValue(progress.map { "\(Int(min(max($0, 0), 1) * 100))%" } ?? L10n.text("In progress"))
-        .accessibilityHidden(!busy)
-    }
-}
-
 struct CompressionView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var updater: AppUpdater
@@ -112,14 +37,18 @@ struct CompressionView: View {
                     Image(systemName: model.selectedInput == nil ? "plus.square.dashed" : (model.selectedIsDirectory ? "folder.fill" : "doc.fill"))
                         .font(.system(size: 20)).foregroundStyle(KkukTheme.accent).frame(width: 24)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(model.selectedInput?.lastPathComponent ?? L10n.text("Drop a file or folder here"))
+                        // Keep names verbatim. A single-line label can stop at U+2028 or U+2029.
+                        // These separators are valid in archives and need no special handling.
+                        Text(verbatim: model.selectedInput?.lastPathComponent ?? L10n.text("Drop a file or folder here"))
                             .font(.system(size: 14, weight: .medium)).foregroundStyle(KkukTheme.text)
                             .lineLimit(1).truncationMode(.middle)
-                        Text(inputMetadata)
-                            .font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
-                            .lineLimit(1)
-                            .contentTransition(.opacity)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: inputMetadata)
+                        if let metadata = inputMetadata {
+                            Text(metadata)
+                                .font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
+                                .lineLimit(1)
+                                .contentTransition(.opacity)
+                                .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: metadata)
+                        }
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
@@ -149,12 +78,12 @@ struct CompressionView: View {
                 return model.loadDroppedInput(provider)
             }
     }
-    private var inputMetadata: String {
+    var inputMetadata: String? {
         if let snapshot = model.snapshot {
             return snapshot.isDirectory ? L10n.format(snapshot.fileCount == 1 ? "%@ · %@ file" : "%@ · %@ files", TaskPresentation.bytes(snapshot.totalBytes), snapshot.fileCount.formatted()) : TaskPresentation.bytes(snapshot.totalBytes)
         }
         guard model.selectedInput != nil else { return L10n.text("Or click to choose.") }
-        guard model.scanning else { return L10n.text("Could not read file information.") }
+        guard model.scanning else { return nil }
         return model.selectedIsDirectory ? L10n.text("Checking size and file count…") : L10n.text("Checking size…")
     }
     private var compressionInfo: some View {
@@ -176,17 +105,10 @@ struct CompressionView: View {
                 Spacer(minLength: 0)
                 CompressionDetailsButton(result: result)
             } else {
-                Text(activeMethod).font(.system(size: 14, weight: .semibold))
+                Text(L10n.text("Automatic")).font(.system(size: 14, weight: .semibold))
                 Spacer(minLength: 0)
             }
         }
-    }
-
-    private var activeMethod: String {
-        guard let event = model.feedback, !model.isCancelling else { return L10n.text("Automatic") }
-        let name = TaskPresentation.methodName(event.method)
-        guard let size = event.dictionaryMiB, event.method != .mixed else { return name }
-        return "\(name) · \(size) MiB"
     }
 
     private var operationArea: some View {
@@ -212,11 +134,9 @@ struct CompressionView: View {
                             }
                         }.foregroundStyle(KkukTheme.secondary)
                     } else if let result = model.result {
-                        HStack(spacing: 4) {
-                            Text(verbatim: result.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                            Text("·").accessibilityHidden(true)
-                            Text(TaskPresentation.methodName(result.selected.method)).fixedSize()
-                        }.font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
+                        Text(verbatim: result.url.lastPathComponent)
+                            .font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
+                            .lineLimit(1).truncationMode(.middle)
                     } else if let best = model.feedback?.bestBytes, let snapshot = model.snapshot, !model.isCancelling {
                         Text(TaskPresentation.sizes(from: snapshot.totalBytes, to: best))
                             .font(.system(size: 11)).monospacedDigit().foregroundStyle(KkukTheme.secondary)
@@ -228,15 +148,22 @@ struct CompressionView: View {
                         .foregroundStyle(KkukTheme.secondary).accessibilityHidden(true)
                 }
                 Group {
-                    if model.busy {
-                        if model.canCancel { Button(L10n.text("Cancel"), action: model.cancelCurrentTask).buttonStyle(QuietActionStyle(secondary: true, focused: focusedControl == .operation)).disabled(!model.canCancelCurrentTask).help(L10n.text("Cancel current task")).accessibilityLabel(L10n.text("Cancel current task")) }
-                    } else if !model.pendingFinderRequests.isEmpty {
-                        Button(L10n.text("Continue queue")) { model.resumeFinderQueue() }.buttonStyle(QuietActionStyle(focused: focusedControl == .operation))
-                    } else if model.result != nil {
-                        Button(L10n.text("Show in Finder"), action: model.reveal).buttonStyle(QuietActionStyle(focused: focusedControl == .operation))
-                    } else {
-                        Button(L10n.text("Compress"), action: model.start).buttonStyle(QuietActionStyle(focused: focusedControl == .operation))
-                            .disabled(model.snapshot == nil || model.busy || !model.acceptsNewInput).keyboardShortcut(.defaultAction)
+                    switch model.operationAction {
+                    case .cancel:
+                        Button(L10n.text("Cancel"), action: model.cancelCurrentTask)
+                            .buttonStyle(QuietActionStyle(secondary: true, focused: focusedControl == .operation))
+                            .disabled(!model.canCancelCurrentTask)
+                            .help(L10n.text("Cancel current task")).accessibilityLabel(L10n.text("Cancel current task"))
+                    case .resumeQueue:
+                        Button(L10n.text("Continue queue")) { model.resumeFinderQueue() }
+                            .buttonStyle(QuietActionStyle(focused: focusedControl == .operation))
+                    case .reveal:
+                        Button(L10n.text("Show in Finder"), action: model.reveal)
+                            .buttonStyle(QuietActionStyle(focused: focusedControl == .operation))
+                    case .compress:
+                        Button(L10n.text("Compress"), action: model.start)
+                            .buttonStyle(QuietActionStyle(focused: focusedControl == .operation))
+                            .disabled(!model.canStart).keyboardShortcut(.defaultAction)
                     }
                 }.focusable().focused($focusedControl, equals: .operation).frame(width: 112, alignment: .trailing)
             }.frame(height: 54, alignment: .top)

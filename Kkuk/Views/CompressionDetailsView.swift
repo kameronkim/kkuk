@@ -26,12 +26,30 @@ struct CompressionDetailsButton: View {
 struct CompressionDetailsView: View {
     let result: ArchiveResult
 
-    private func title(at index: Int) -> String {
-        let method = result.trials[index].method
-        if index == 0 && result.trials.count > 1 && method == .lzma2 {
-            return L10n.text("LZMA2 (default)")
+    // Different file groups can share one label. Keep the first row's position and break ties by trial order.
+    var displayedIndices: [Int] {
+        var rows: [Int] = []
+        for (index, trial) in result.trials.enumerated() {
+            if let row = rows.firstIndex(where: {
+                let other = result.trials[$0]
+                return other.method == trial.method && other.dictionaryMiB == trial.dictionaryMiB
+            }) {
+                if trial.archiveBytes < result.trials[rows[row]].archiveBytes { rows[row] = index }
+            } else {
+                rows.append(index)
+            }
         }
-        return method == .mixed ? "PPMd 16 + LZMA2" : TaskPresentation.methodName(method)
+        return rows
+    }
+
+    private func title(at index: Int) -> String {
+        switch result.trials[index].method {
+        case .lzma2:
+            return index == 0 && result.trials.count > 1 ? L10n.text("LZMA2 (default)") : "LZMA2"
+        case .lzma2LC4: return "LZMA2 · lc=4"
+        case .ppmd16: return "PPMd 16"
+        case .mixed: return "PPMd 16 + LZMA2"
+        }
     }
 
     var body: some View {
@@ -49,7 +67,7 @@ struct CompressionDetailsView: View {
                     Text(L10n.text("Size")).gridColumnAlignment(.trailing)
                 }
                 .font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
-                ForEach(result.trials.indices, id: \.self) { index in
+                ForEach(displayedIndices, id: \.self) { index in
                     let trial = result.trials[index]
                     let chosen = index == result.selectedIndex
                     GridRow {

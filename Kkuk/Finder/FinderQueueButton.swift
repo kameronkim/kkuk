@@ -32,32 +32,34 @@ struct FinderQueueButton: View {
                             Text(L10n.text("Failed tasks")).font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(KkukTheme.secondary).padding(.bottom, 4)
                             ForEach(model.failedFinderRequests) { failure in
-                                let sourceFolder = failure.request.inputs.first?.deletingLastPathComponent().lastPathComponent ?? ""
+                                let sourceFolder = failure.request.sourceFolderName
                                 HStack(alignment: .top, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(failure.request.title).font(.system(size: 12, weight: .medium))
+                                        Text(verbatim: failure.request.title).font(.system(size: 12, weight: .medium))
                                             .lineLimit(1).truncationMode(.middle)
-                                        Text(sourceFolder).font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
-                                            .lineLimit(1).truncationMode(.middle).help(sourceFolder)
+                                        Text(verbatim: sourceFolder).font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
+                                            .lineLimit(1).truncationMode(.middle).help(Text(verbatim: sourceFolder))
                                         Text(failure.reason).font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
                                         if let path = failure.relativePath {
                                             ErrorDetailsButton(relativePath: path).font(.system(size: 10))
                                         }
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                    Button(L10n.text("Retry")) { model.retryFailedFinderRequest(id: failure.id) }
-                                        .buttonStyle(.plain).font(.system(size: 11))
-                                        .disabled(!model.canRetryFailedRequest)
-                                        .accessibilityLabel(L10n.format("Retry %@", failure.request.title))
-                                        .accessibilityHint(sourceFolder)
+                                    if !failure.requiresReselection {
+                                        Button(L10n.text("Retry")) { model.retryFailedFinderRequest(id: failure.id) }
+                                            .buttonStyle(.plain).font(.system(size: 11))
+                                            .disabled(!model.canRetryFailedRequest)
+                                            .accessibilityLabel(Text(verbatim: L10n.format("Retry %@", failure.request.title)))
+                                            .accessibilityHint(Text(verbatim: sourceFolder))
+                                    }
                                     Button { model.dismissFailedFinderRequest(id: failure.id) } label: {
                                         Image(systemName: "minus.circle")
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(!model.canDismissFailedFinderRequest(id: failure.id))
                                     .help(L10n.text("Exclude from failures"))
-                                    .accessibilityLabel(L10n.format("Exclude %@ from failures", failure.request.title))
-                                    .accessibilityHint(sourceFolder)
+                                    .accessibilityLabel(Text(verbatim: L10n.format("Exclude %@ from failures", failure.request.title)))
+                                    .accessibilityHint(Text(verbatim: sourceFolder))
                                 }.padding(.vertical, 9)
                                 Rectangle().fill(KkukTheme.line).frame(height: 1)
                             }
@@ -69,9 +71,9 @@ struct FinderQueueButton: View {
                         ForEach(model.pendingFinderRequests) { request in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(request.title).font(.system(size: 12, weight: .medium))
+                                    Text(verbatim: request.title).font(.system(size: 12, weight: .medium))
                                         .lineLimit(1).truncationMode(.middle)
-                                    Text(request.inputs.first?.deletingLastPathComponent().lastPathComponent ?? "")
+                                    Text(verbatim: request.sourceFolderName)
                                         .font(.system(size: 10)).foregroundStyle(KkukTheme.secondary)
                                         .lineLimit(1).truncationMode(.middle)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -81,7 +83,7 @@ struct FinderQueueButton: View {
                                 .buttonStyle(.plain)
                                 .disabled(!model.acceptsNewInput)
                                 .help(L10n.text("Remove from queue"))
-                                .accessibilityLabel(L10n.format("Remove %@ from queue", request.title))
+                                .accessibilityLabel(Text(verbatim: L10n.format("Remove %@ from queue", request.title)))
                             }.padding(.vertical, 9)
                             Rectangle().fill(KkukTheme.line).frame(height: 1)
                         }

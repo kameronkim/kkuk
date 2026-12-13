@@ -5,6 +5,14 @@ import KkukCore
 @testable import Kkuk
 
 final class TaskPresentationTests: XCTestCase {
+    func testStorageFailuresUseTheDiskSpaceMessage() {
+        let message = L10n.text("Free up disk space, then try again.")
+        XCTAssertEqual(TaskPresentation.userFacingError(CocoaError(.fileWriteOutOfSpace)), message)
+        for code in [ENOSPC, EDQUOT] {
+            XCTAssertEqual(TaskPresentation.userFacingError(NSError(domain: NSPOSIXErrorDomain, code: Int(code))), message)
+        }
+    }
+
     func testPrivateDiagnosticsNeverReachErrorText() {
         let privateText = "/Users/private/secret.txt engine transcript 12345"
         let failures: [Error] = [

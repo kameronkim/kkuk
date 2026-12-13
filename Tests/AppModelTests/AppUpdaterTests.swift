@@ -30,8 +30,7 @@ final class AppUpdaterTests: XCTestCase {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         XCTAssertTrue(model.enqueueFinderInputs([missing]))
         XCTAssertFalse(updater.canUpdate)
-        let deadline = Date().addingTimeInterval(5)
-        while model.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil(timeout: .seconds(5)) { !model.busy }
         XCTAssertFalse(updater.canUpdate)
         let failure = try XCTUnwrap(model.failedFinderRequests.first)
         XCTAssertTrue(model.dismissFailedFinderRequest(id: failure.id))
@@ -100,8 +99,7 @@ extension AppUpdaterTests {
         probe.reply?(.current)
         XCTAssertFalse(updater.checking)
         XCTAssertTrue(alerts.isEmpty)
-        let deadline = Date().addingTimeInterval(5)
-        while alerts.isEmpty && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil(timeout: .seconds(5)) { !alerts.isEmpty }
         XCTAssertFalse(model.busy)
         XCTAssertNil(model.error)
         XCTAssertEqual(alerts, [.current])
@@ -224,8 +222,7 @@ extension AppUpdaterTests {
         XCTAssertEqual(probe.isIdle?(), false)
         XCTAssertEqual(probe.canRelaunch?(), false)
         probe.finish?(.keep)
-        let deadline = Date().addingTimeInterval(5)
-        while model.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil(timeout: .seconds(5)) { !model.busy }
         XCTAssertEqual(model.pendingFinderRequests.count, 1)
         XCTAssertEqual(model.failedFinderRequests.count, 1)
         XCTAssertTrue(model.acceptsNewInput)
@@ -254,8 +251,7 @@ extension AppUpdaterTests {
         let updater = AppUpdater(model: model)
         XCTAssertTrue(model.loadDroppedInput(NSItemProvider()))
         XCTAssertFalse(updater.canUpdate)
-        let deadline = Date().addingTimeInterval(5)
-        while model.selectingInput && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil(timeout: .seconds(5)) { !model.selectingInput }
         XCTAssertTrue(updater.canUpdate)
     }
 

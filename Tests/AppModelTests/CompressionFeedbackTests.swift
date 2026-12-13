@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import XCTest
+import KkukTestSupport
 @testable import Kkuk
 @testable import KkukCore
 
@@ -25,6 +26,31 @@ final class CompressionFeedbackTests: XCTestCase {
                        TaskPresentation.exactBytes(before) + " → " + TaskPresentation.exactBytes(before + 1))
     }
 
+    func testSavingsHideRoundedZeroAndHundredPercentAtTheBoundary() {
+        for original: UInt64 in [2_000, 2_001] {
+            XCTAssertEqual(TaskPresentation.change(from: original, to: original - 1),
+                           L10n.format("%@ saved", TaskPresentation.exactBytes(1)))
+            XCTAssertEqual(TaskPresentation.change(from: original, to: 1, exact: true),
+                           L10n.format("%@ saved", TaskPresentation.exactBytes(original - 1)))
+        }
+        XCTAssertTrue(TaskPresentation.change(from: 1_999, to: 1_998).hasSuffix(L10n.format("%.1f%% smaller", 0.1)))
+        XCTAssertTrue(TaskPresentation.change(from: 1_999, to: 1).hasSuffix(L10n.format("%.1f%% smaller", 99.9)))
+    }
+
+    func testDetailsKeepSmallestTrialPerMethodAndDictionaryInFirstSeenOrder() {
+        let trials: [ArchiveTrialResult] = [
+            .init(method: .lzma2, dictionaryMiB: 64, archiveBytes: 120),
+            .init(method: .mixed, dictionaryMiB: 64, archiveBytes: 100),
+            .init(method: .mixed, dictionaryMiB: 128, archiveBytes: 90),
+            .init(method: .mixed, dictionaryMiB: 64, archiveBytes: 80),
+            .init(method: .mixed, dictionaryMiB: 128, archiveBytes: 90)
+        ]
+        let result = ArchiveResult(url: URL(fileURLWithPath: "/tmp/example.7z"), originalBytes: 200,
+                                   trials: trials, selectedIndex: 3)
+        let details = CompressionDetailsView(result: result)
+        XCTAssertEqual(details.displayedIndices, [0, result.selectedIndex, 2])
+    }
+
     func testOnlyMultipleAttemptsHaveCountersAndComparisonLabels() {
         func label(_ stage: ArchiveStage, _ total: Int) -> String {
             TaskPresentation.status(for: ArchiveProgress(stage: stage, fraction: 0.2, attempt: 1,
@@ -39,7 +65,6 @@ final class CompressionFeedbackTests: XCTestCase {
 
     @MainActor
     func testQueuedJobDoesNotInheritThePreviousBestOrResult() async throws {
-        let engine = try XCTUnwrap(ProcessInfo.processInfo.environment["KKUK_7ZZ_PATH"])
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -48,7 +73,7 @@ final class CompressionFeedbackTests: XCTestCase {
         try Data("source".utf8).write(to: first)
         try Data([1, 2, 3]).write(to: second)
 
-        let model = AppModel(engine: URL(fileURLWithPath: engine))
+        let model = AppModel(engine: try requireEngineURL())
         var updates: [ArchiveProgress] = []
         var results: [ArchiveResult] = []
         let observation = model.$feedback.compactMap { $0 }.sink { updates.append($0) }
@@ -58,8 +83,7 @@ final class CompressionFeedbackTests: XCTestCase {
         }
         XCTAssertTrue(model.enqueueFinderInputs([first]))
         XCTAssertTrue(model.enqueueFinderInputs([second]))
-        let deadline = Date().addingTimeInterval(20)
-        while model.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil { !model.busy }
         observation.cancel()
         XCTAssertNil(model.error)
         XCTAssertFalse(model.busy)
@@ -75,7 +99,7 @@ final class CompressionFeedbackTests: XCTestCase {
         XCTAssertNil(model.feedback)
         model.analyze(first)
         XCTAssertNil(model.result)
-        while model.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil { !model.busy }
         XCTAssertFalse(model.busy)
         XCTAssertNil(model.feedback)
     }

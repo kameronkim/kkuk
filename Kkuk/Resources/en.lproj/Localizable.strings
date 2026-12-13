@@ -28,7 +28,6 @@
 "Compression error: %@" = "Compression error: %@";
 "Compression priority" = "Compression priority";
 "Could not compress." = "Could not compress.";
-"Could not read file information." = "Could not read file information.";
 "Drop a file or folder here" = "Drop a file or folder here";
 "File" = "File";
 "Finish making changes to the source, then compress again." = "Finish making changes to the source, then compress again.";
@@ -45,7 +44,7 @@
 "Quit Kkuk" = "Quit Kkuk";
 "Ready to compress" = "Ready to compress";
 "Reinstall the app, then try again." = "Reinstall the app, then try again.";
-"Rename files containing line breaks, then choose the input again." = "Rename files containing line breaks, then choose the input again.";
+"Unsupported name format." = "Unsupported name format.";
 "Show in Finder" = "Show in Finder";
 "The original will be kept. Temporary archives will be removed before quitting." = "The original will be kept. Temporary archives will be removed before quitting.";
 "Verifying archive" = "Verifying archive";
@@ -91,7 +90,6 @@
 "Verified" = "Verified";
 "Dictionary" = "Dictionary";
 "Size" = "Size";
-"Mixed compression" = "Mixed compression";
 "Compared with default" = "Compared with default";
 "LZMA2 (default)" = "LZMA2 (default)";
 "Smallest verified size: %@" = "Smallest verified size: %@";
@@ -112,3 +110,5 @@
 "The update signature could not be verified." = "The update signature could not be verified.";
 "The update changed. Checking again." = "The update changed. Checking again.";
 "No updates are available for this Mac." = "No updates are available for this Mac.";
+"Cancel queued tasks and quit?" = "Cancel queued tasks and quit?";
+"Kkuk can’t start compression right now. Try again shortly." = "Kkuk can’t start compression right now. Try again shortly.";
