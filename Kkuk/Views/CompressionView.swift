@@ -74,8 +74,7 @@ struct CompressionView: View {
             .foregroundStyle(KkukTheme.text).background(KkukTheme.background)
             .preferredColorScheme(.dark)
             .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dragging) { providers in
-                guard providers.count == 1, let provider = providers.first else { return false }
-                return model.loadDroppedInput(provider)
+                model.loadDroppedInput(providers)
             }
     }
     var inputMetadata: String? {

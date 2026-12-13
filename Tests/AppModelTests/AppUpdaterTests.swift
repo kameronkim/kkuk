@@ -249,7 +249,7 @@ extension AppUpdaterTests {
     @MainActor func testPendingDropBlocksRestartUntilTheProviderFinishes() async throws {
         let model = AppModel()
         let updater = AppUpdater(model: model)
-        XCTAssertTrue(model.loadDroppedInput(NSItemProvider()))
+        XCTAssertTrue(model.loadDroppedInput([NSItemProvider()]))
         XCTAssertFalse(updater.canUpdate)
         try await waitUntil(timeout: .seconds(5)) { !model.selectingInput }
         XCTAssertTrue(updater.canUpdate)

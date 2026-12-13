@@ -3,19 +3,6 @@ import XCTest
 import KkukTestSupport
 @testable import KkukCore
 
-func checkArchiveCompletion(_ events: [ArchiveProgress], _ result: ArchiveResult) throws {
-    let final = try XCTUnwrap(events.last)
-    XCTAssertEqual(final.stage, .finished)
-    XCTAssertEqual(final.fraction, 1)
-    XCTAssertEqual(final.bestBytes, result.archiveBytes)
-    XCTAssertTrue(events.dropLast().allSatisfy { $0.stage != .finished && (0.0..<1.0).contains($0.fraction) })
-    let fractions = events.map(\.fraction)
-    XCTAssertEqual(fractions, fractions.sorted())
-    let sizes = result.trials.map(\.archiveBytes)
-    XCTAssertEqual(sizes.min(), result.archiveBytes)
-    XCTAssertEqual(sizes.firstIndex(of: result.archiveBytes), result.selectedIndex)
-}
-
 final class ArchiveFeedbackTests: XCTestCase {
     private let fm = FileManager.default
     private let preset = CompressionPreset(dictionaryMiB: 64)

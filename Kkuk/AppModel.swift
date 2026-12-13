@@ -162,9 +162,9 @@ final class AppModel: ObservableObject {
     var canChooseInput: Bool { !busy && acceptsNewInput && pendingFinderRequests.isEmpty }
 
     @discardableResult
-    func loadDroppedInput(_ provider: NSItemProvider) -> Bool {
-        guard canChooseInput else { return false }
-        inputSelection.load(provider) { [weak self] url in
+    func loadDroppedInput(_ providers: [NSItemProvider]) -> Bool {
+        guard canChooseInput, !providers.isEmpty else { return false }
+        return inputSelection.load(providers) { [weak self] url in
             guard let self else { return }
             guard let url else {
                 // A failed replacement must never re-enable the previous input.
@@ -177,7 +177,6 @@ final class AppModel: ObservableObject {
             }
             self.analyze(url)
         }
-        return true
     }
     @discardableResult
     func chooseInput() -> Bool {

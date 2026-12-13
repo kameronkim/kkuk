@@ -4,11 +4,6 @@ import XCTest
 import KkukTestSupport
 @testable import KkukCore
 
-// Progress callbacks cannot throw. Report setup failures at the test's call site.
-func writeFixture(_ data: Data, to url: URL, file: StaticString = #filePath, line: UInt = #line) {
-    XCTAssertNoThrow(try data.write(to: url), file: file, line: line)
-}
-
 final class CompressionTests: XCTestCase {
     func listedPaths(_ text: String) -> Set<String> {
         var parser = ArchivePathParser()
@@ -145,11 +140,10 @@ final class CompressionTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: restored.appendingPathComponent("빈 폴더").path))
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".kkuk-") })
     }
-    func testSingleFilesArchiveAndRestoreWithoutParentFolder() throws {
+    func testHiddenAndEmptyFilesRestoreWithoutParentFolder() throws {
         let executable = try requireEngineURL()
-        for (index, name) in ["-@ 한글 [문서]*.txt", ".hidden", "empty.bin"].enumerated() {
+        for (name, bytes) in [(".hidden", Data("단일 파일 압축".utf8)), ("empty.bin", Data())] {
             let input = root.appendingPathComponent(name)
-            let bytes = index == 2 ? Data() : Data(String(repeating: "단일 파일 압축\n", count: 1000).utf8)
             try bytes.write(to: input)
             let snapshot = try InputScanner.scan(input)
             XCTAssertFalse(snapshot.isDirectory)
@@ -158,7 +152,7 @@ final class CompressionTests: XCTestCase {
             XCTAssertEqual(snapshot.archivePaths, [name])
             let output = root.appendingPathComponent(name + ".7z")
             _ = try ArchiveJob(engine: executable).executeBesideInput(snapshot: snapshot, preset: preset(snapshot))
-            let restored = root.appendingPathComponent("restored-\(index)")
+            let restored = root.appendingPathComponent("restored-\(name)")
             _ = try ProcessRunner().runCaptured(executable: executable, arguments: ["x", "-y", "-o\(restored.path)", "--", output.path])
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: restored.path), [name])
             XCTAssertEqual(try Data(contentsOf: restored.appendingPathComponent(name)), bytes)

@@ -59,9 +59,12 @@ enum ArchiveFileName {
 public enum InputScanner {
     // Standardizing a file URL can discard its host and select a different local file.
     public static func isLocalFileURL(_ url: URL) -> Bool {
-        guard url.isFileURL, url.path.unicodeScalars.first == "/" else { return false }
-        let host = url.host ?? ""
-        return host.isEmpty || host.lowercased() == "localhost"
+        guard url.isFileURL, url.path.unicodeScalars.first == "/",
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              parts.rangeOfUser == nil, parts.rangeOfPassword == nil, parts.rangeOfPort == nil else { return false }
+        // A malformed host can decode to nil. Only an absent or empty host may omit localhost.
+        let host = parts.percentEncodedHost ?? ""
+        return host.isEmpty || host.removingPercentEncoding?.lowercased() == "localhost"
     }
 
     public static func scanInputs(_ inputs: [URL], checkCancellation: () throws -> Void = {}) throws -> InputSnapshot {
