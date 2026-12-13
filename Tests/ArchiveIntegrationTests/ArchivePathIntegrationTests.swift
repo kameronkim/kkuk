@@ -33,7 +33,7 @@ final class ArchivePathIntegrationTests: XCTestCase {
         return parent.appendingPathComponent(name)
     }
     // Exercise each root selection mechanism separately. Verify the full set together and nested.
-    private let singleNames = ["Icon\r", " space at both ends ", "é-NFC.txt", "-leading-option.txt", "literal[*?].txt"]
+    private let singleNames = ["Icon\r", " space at both ends ", "é-NFC.txt", "-@ 한글 [문서]*?.txt"]
     private var names: [String] {
         singleNames + ["'single' \"double\".txt", "한글.txt", "cafe\u{301}.txt", "한글-NFD.txt",
                        "👩🏽‍💻🗜️.txt", String(repeating: "x", count: 240), "@list.txt", "one\ttwo.txt",
