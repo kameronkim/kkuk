@@ -174,7 +174,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.completionSound.whenFinished { [weak self] in
             guard let self, self.terminationState == .idle, self.model.canFinishSession,
                   !self.model.selectingInput else { return }
-            self.closeProgressWindow()
+            // Finder hides the main window, including any update sheet awaiting a response.
+            if self.appUpdater.hasPendingManualCheck || self.window?.attachedSheet != nil {
+                self.showMainWindow()
+                self.appUpdater.showPendingResult()
+            } else {
+                self.closeProgressWindow()
+            }
         }
     }
     func closeProgressWindow() {
