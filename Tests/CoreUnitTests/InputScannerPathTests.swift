@@ -24,13 +24,14 @@ final class InputScannerPathTests: XCTestCase {
         }
     }
     func testNamesMatchActualDirectoryEntryBytes() throws {
-        let names = [" space .txt", "'single' \"double\".txt", "한글.txt", "cafe\u{301}.txt", "👩🏽‍💻.txt", String(repeating: "x", count: 240), "Icon\r"]
+        let names = [" space .txt", "'single' \"double\".txt", "한글.txt", "cafe\u{301}.txt", "\u{301}accent.txt", "👩🏽‍💻.txt", String(repeating: "x", count: 240), "Icon\r"]
         for name in names { _ = try file(name) }
         let disk = try FileManager.default.contentsOfDirectory(atPath: root.path)
         XCTAssertEqual(Set(disk.map { Data($0.utf8) }), Set(names.map { Data($0.utf8) }))
         let snapshot = try InputScanner.scan(root)
-        let descendants = snapshot.entries.filter { $0.path.contains("/") }.map { String($0.path.dropFirst(root.lastPathComponent.count + 1)) }
-        XCTAssertEqual(Set(descendants.map { Data($0.utf8) }), Set(disk.map { Data($0.utf8) }))
+        let folder = root.lastPathComponent
+        let expected = [folder] + disk.map { folder + "/" + $0 }
+        XCTAssertEqual(Set(snapshot.entries.map { Data($0.path.utf8) }), Set(expected.map { Data($0.utf8) }))
         for name in disk {
             let selected = try InputScanner.scan(root.appendingPathComponent(name))
             XCTAssertEqual(selected.entries.count, 1)
@@ -38,18 +39,33 @@ final class InputScannerPathTests: XCTestCase {
         }
     }
     func testRejectsLFAndOtherCRAtRootAndNested() throws {
-        for name in ["bad\nname", "bad\rname"] {
+        for name in ["bad\nname", "bad\rname", "other\r", "Icon\n", "prefix\rIcon\r"] {
             let url = try file(name); reject(url); reject(root)
             try FileManager.default.removeItem(at: url)
         }
     }
-    func testCRLFRejectionKnownGap() throws {
-        let url = try file("bad\r\nname")
-        // Current String.contains(Character) misses the combined CRLF grapheme.
-        // Strict expected failure documents a reproduced gap without changing product policy.
-        // Remove this annotation when the scalar-based rejection proposal is adopted.
-        XCTExpectFailure("CRLF is one grapheme; the scanner currently accepts it") {
-            reject(url); reject(root)
+    func testRejectsCRLFInFilesAndFoldersBeforeCompression() throws {
+        let bad = try file("bad\r\nname")
+        let normal = try file("normal.txt")
+        reject(bad)
+        reject(root)
+        XCTAssertThrowsError(try InputScanner.scanInputs([normal, bad])) {
+            guard case KkukError.unsupportedFileName(let path) = $0 else { return XCTFail("Unexpected error: \($0)") }
+            XCTAssertEqual(path, "bad\r\nname")
+        }
+        let folder = root.appendingPathComponent("Icon\r\n")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        reject(folder)
+    }
+    func testInvalidRootStopsBeforeChildrenAndRemainingSelections() throws {
+        let folder = root.appendingPathComponent("first\nfolder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data().write(to: folder.appendingPathComponent("child\rname"))
+        // Visiting the second selection would raise inputMissing instead.
+        let missing = root.appendingPathComponent("missing")
+        XCTAssertThrowsError(try InputScanner.scanInputs([folder, missing])) {
+            guard case KkukError.unsupportedFileName(let path) = $0 else { return XCTFail("Unexpected error: \($0)") }
+            XCTAssertEqual(path, "first\nfolder")
         }
     }
     func testIconCRMustBeRegularFileNotDirectoryOrSymlink() throws {
@@ -76,5 +92,67 @@ final class InputScannerPathTests: XCTestCase {
         let snapshot = try InputScanner.scanInputs([a, b, a])
         XCTAssertEqual(snapshot.inputs.count, 2)
         XCTAssertEqual(snapshot.archivePaths, ["A", "B"])
+    }
+
+    func testMultipleSelectionUsesFallbackNameForParentWithLineBreaks() throws {
+        for name in ["parent\nfolder", "parent\rfolder", "parent\r\nfolder"] {
+            let folder = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let files = ["a", "b"].map { folder.appendingPathComponent($0) }
+            for file in files { try Data([1]).write(to: file) }
+            let snapshot = try InputScanner.scanInputs(files)
+            var destination = ArchiveDestination(snapshot: snapshot, nameLimit: 255)
+            XCTAssertEqual(try destination.next(), folder.appendingPathComponent("Archive.7z"))
+            XCTAssertEqual(try destination.next().lastPathComponent, "Archive (2).7z")
+        }
+    }
+
+    func testScannerIncludesHiddenAndEmptyFoldersWithoutFollowingLinks() throws {
+        let folder = root.appendingPathComponent("input")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("empty"), withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent(".hidden"))
+        let outside = root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("do not traverse this".utf8).write(to: outside.appendingPathComponent("secret.txt"))
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("outside-link").path, withDestinationPath: "../outside")
+        let snapshot = try InputScanner.scan(folder)
+        XCTAssertTrue(snapshot.archivePaths.contains("input/empty"))
+        XCTAssertTrue(snapshot.archivePaths.contains(folder.lastPathComponent + "/.hidden"), "\(snapshot.archivePaths.sorted())")
+        XCTAssertFalse(snapshot.archivePaths.contains { $0.hasSuffix("secret.txt") })
+        XCTAssertEqual(snapshot.entries.first { $0.path.hasSuffix("outside-link") }?.linkTarget, "../outside")
+    }
+
+    func testHostIsCheckedBeforeFileURLStandardization() throws {
+        let local = try file("local.txt")
+        var parts = try XCTUnwrap(URLComponents(url: local, resolvingAgainstBaseURL: false))
+        parts.host = "LOCALHOST"
+        XCTAssertEqual(try InputScanner.scan(try XCTUnwrap(parts.url)).entries, try InputScanner.scan(local).entries)
+        parts.host = "example.invalid"
+        let remote = try XCTUnwrap(parts.url)
+        XCTAssertThrowsError(try InputScanner.scanInputs([local, remote])) {
+            guard case KkukError.inputMissing = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+    }
+
+    func testRejectsMissingInputAndSystemRoot() throws {
+        XCTAssertThrowsError(try InputScanner.scan(root.appendingPathComponent("missing"))) {
+            guard case KkukError.inputMissing = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+        XCTAssertThrowsError(try InputScanner.scan(URL(fileURLWithPath: "/"))) {
+            guard case KkukError.systemRoot = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+    }
+
+    func testMultipleSelectionRejectsDifferentFoldersAndEmptySelection() throws {
+        let a = root.appendingPathComponent("a")
+        let other = root.appendingPathComponent("other")
+        try Data().write(to: a)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        let b = other.appendingPathComponent("b")
+        try Data().write(to: b)
+        XCTAssertThrowsError(try InputScanner.scanInputs([a,b])) { error in
+            guard case KkukError.differentInputLocations = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertThrowsError(try InputScanner.scanInputs([]))
     }
 }

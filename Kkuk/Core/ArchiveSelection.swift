@@ -15,12 +15,13 @@ struct ArchiveSelection {
         solidBytes = snapshot.totalBytes + 1_073_741_824
         // Preserve the filesystem spelling. Finder's Icon followed by CR cannot
         // go through a line-delimited list, so pass that one root after "--".
-        let roots = snapshot.entries.filter { !$0.path.contains("/") }.map { "./" + $0.path }
-        direct = roots.filter { $0.contains("\r") }
+        // A leading combining mark in a child name can join "/" into one Character.
+        let roots = snapshot.entries.filter { !$0.path.unicodeScalars.contains("/") }.map { "./" + $0.path }
+        direct = roots.filter { !ArchiveFileName.fitsList($0) }
         if !snapshot.excludedPaths.isEmpty {
             options.append("-x@" + (try list(snapshot.excludedPaths, name: "excluded-paths.txt")))
         }
-        let listed = roots.filter { !$0.contains("\r") }
+        let listed = roots.filter(ArchiveFileName.fitsList)
         if !listed.isEmpty {
             options.append("-i@" + (try list(listed, name: "selected-paths.txt")))
         }

@@ -20,7 +20,7 @@ public enum KkukError: LocalizedError {
         case .inputMissing: return "압축할 파일이나 폴더를 선택해 주세요."
         case .differentInputLocations: return "같은 폴더 안의 항목을 선택해 주세요."
         case .systemRoot: return "시스템 루트 대신 압축할 파일이나 폴더를 선택해 주세요."
-        case .unsupportedFileName(let name): return "줄바꿈이 포함된 파일 이름은 현재 지원하지 않습니다: \(name)"
+        case .unsupportedFileName: return "지원하지 않는 이름 형식입니다."
         case .unsupportedInput(let path): return "일반 파일·폴더·심볼릭 링크만 압축할 수 있습니다: \(path)"
         case .unsupportedEntry(let path): return "폴더 안에 지원하지 않는 항목이 있습니다: \(path)"
         case .engineUnavailable: return "7-Zip 엔진을 찾을 수 없습니다. 앱을 다시 빌드해 주세요."

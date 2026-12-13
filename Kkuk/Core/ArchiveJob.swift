@@ -6,40 +6,6 @@ public final class ArchiveJob: Sendable {
     public let engine: URL
     public init(engine: URL) { self.engine = engine }
     public func cancel() { runner.cancel() }
-    private static func numberedDestination(_ destination: URL, number: Int, nameLimit: Int) throws -> URL {
-        let suffix = (number == 1 ? "" : " (\(number))") + "." + destination.pathExtension
-        let budget = nameLimit - suffix.utf8.count
-        guard budget > 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENAMETOOLONG)) }
-        let base = destination.deletingPathExtension().lastPathComponent
-        var stem = ""
-        var bytes = 0
-        var units = 0
-        // Honor both byte and UTF-16 limits conservatively across destination filesystems.
-        // Keep whole characters, including composed characters and emoji, where possible.
-        for character in base {
-            let part = String(character)
-            guard bytes + part.utf8.count <= budget, units + part.utf16.count <= budget else { break }
-            stem += part
-            bytes += part.utf8.count
-            units += part.utf16.count
-        }
-        // One unusually long composed character may exceed the entire budget.
-        // A scalar prefix still forms valid Unicode and guarantees progress on collisions.
-        if stem.isEmpty {
-            for scalar in base.unicodeScalars {
-                let part = String(scalar)
-                guard bytes + part.utf8.count <= budget, units + part.utf16.count <= budget else { break }
-                stem += part
-                bytes += part.utf8.count
-                units += part.utf16.count
-            }
-        }
-        if stem != base {
-            while stem.count > 1 && (stem.hasSuffix(".") || stem.hasSuffix(" ")) { stem.removeLast() }
-        }
-        guard !stem.isEmpty else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENAMETOOLONG)) }
-        return destination.deletingLastPathComponent().appendingPathComponent(stem + suffix)
-    }
     public func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
                                    progress: (ArchiveStage, Double?) -> Void = { _, _ in }) throws -> ArchiveResult {
         try executeBesideInput(snapshot: snapshot, preset: preset, method: nil, progress: progress)
@@ -65,14 +31,11 @@ public final class ArchiveJob: Sendable {
                  memoryBudget: () -> UInt64 = MemoryBudget.current,
                  onProgress: (ArchiveProgress) -> Void,
                  onRescanStart: () -> Void = {}, onRescanEnd: () -> Void = {}) throws -> ArchiveResult {
-        let parentURL = snapshot.input.deletingLastPathComponent()
-        let base = snapshot.inputs.count == 1 ? snapshot.input.lastPathComponent : parentURL.lastPathComponent
-        let destination = parentURL.appendingPathComponent((base.isEmpty ? "Archive" : base) + ".7z")
-        let fm = FileManager.default
-        let parent = try PinnedDestinationDirectory(destination.deletingLastPathComponent())
+        let parent = try PinnedDestinationDirectory(snapshot.input.deletingLastPathComponent())
         let nameLimit = try ArchiveFileAccess.nameLimit(directoryDescriptor: parent.descriptor)
-        let initialDestination = try Self.numberedDestination(destination, number: 1, nameLimit: nameLimit)
-        guard fm.isExecutableFile(atPath: engine.path) else { throw KkukError.engineUnavailable }
+        var destination = ArchiveDestination(snapshot: snapshot, nameLimit: nameLimit)
+        var finalURL = try destination.next()
+        guard FileManager.default.isExecutableFile(atPath: engine.path) else { throw KkukError.engineUnavailable }
         let primary = CompressionTrial(method: method ?? .lzma2, preset: preset)
         let budget = memoryBudget()
         guard primary.requiredBudget <= budget else {
@@ -183,8 +146,6 @@ public final class ArchiveJob: Sendable {
             try checkSource()
         }
 
-        var finalURL = initialDestination
-        var number = 1
         while true {
             try runner.checkCancellation()
             // Exclusive rename commits atomically without overwriting even a dangling symlink.
@@ -195,9 +156,7 @@ public final class ArchiveJob: Sendable {
             guard code == EEXIST else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
             }
-            number += 1
-            // Always shorten the original base again, reserving space for the full suffix.
-            finalURL = try Self.numberedDestination(destination, number: number, nameLimit: nameLimit)
+            finalURL = try destination.next()
         }
         let result = ArchiveResult(url: finalURL, originalBytes: snapshot.totalBytes,
                                    trials: trials, selectedIndex: selectedIndex)

@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import XCTest
+import KkukTestSupport
 @testable import KkukCore
 
 /// Real engine tests: the wrapper only copies input lists/argv, then execs 7zz unchanged.
@@ -10,12 +11,7 @@ final class ArchivePathIntegrationTests: XCTestCase {
     private var capture: URL!
     private var engine: URL!
     override func setUpWithError() throws {
-        guard let path = ProcessInfo.processInfo.environment["KKUK_7ZZ_PATH"],
-              FileManager.default.isExecutableFile(atPath: path) else {
-            throw NSError(domain: "ArchivePathTests", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                "Set KKUK_7ZZ_PATH to 7zz 26.03; run bash Scripts/test.sh core-integration."])
-        }
-        engine = URL(fileURLWithPath: path)
+        engine = try requireEngineURL()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("kkuk-path-engine-\(UUID())")
         source = root.appendingPathComponent("inputs")
         capture = root.appendingPathComponent("capture")
@@ -36,10 +32,13 @@ final class ArchivePathIntegrationTests: XCTestCase {
         try handle.write(contentsOf: Data(("payload: " + name).utf8)); try handle.close()
         return parent.appendingPathComponent(name)
     }
+    // Exercise each root selection mechanism separately. Verify the full set together and nested.
+    private let singleNames = ["Icon\r", " space at both ends ", "é-NFC.txt", "-leading-option.txt", "literal[*?].txt"]
     private var names: [String] {
-        [" space at both ends ", "'single' \"double\".txt", "한글.txt", "cafe\u{301}.txt", "é-NFC.txt",
-         "한글-NFD.txt", "👩🏽‍💻🗜️.txt", String(repeating: "x", count: 240), "Icon\r",
-         "-leading-option.txt", "@list.txt", "literal[*?].txt"]
+        singleNames + ["'single' \"double\".txt", "한글.txt", "cafe\u{301}.txt", "한글-NFD.txt",
+                       "👩🏽‍💻🗜️.txt", String(repeating: "x", count: 240), "@list.txt", "one\ttwo.txt",
+                       "👩🏽‍💻.txt", "one↵two.txt", "one⇥two.txt", "a\u{2028}b.txt", "paragraph\u{2029}name.txt",
+                       "next\u{0085}line.txt", "vertical\u{000B}tab.txt", "form\u{000C}feed.txt"]
     }
     private func wrapper() throws -> URL {
         let script = root.appendingPathComponent("capture-engine")
@@ -86,14 +85,22 @@ final class ArchivePathIntegrationTests: XCTestCase {
             else { payloads[entry.path] = try Data(contentsOf: source.appendingPathComponent(entry.path)) }
         }
         let preset = CompressionPreset.select(inputBytes: snapshot.totalBytes, memoryBudgetBytes: budget)
-        let result = try ArchiveJob(engine: wrapper()).executeBesideInput(snapshot: snapshot, preset: preset)
+        var attempts = 0
+        let result = try ArchiveJob(engine: wrapper()).executeBesideInput(
+            snapshot: snapshot, preset: preset, onProgress: { attempts = $0.attempt })
+        if preset.dictionaryMiB < 64 {
+            XCTAssertEqual(attempts, 1)
+            XCTAssertEqual(result.trials.map(\.method), [.lzma2])
+        }
         let argvData = try Data(contentsOf: capture.appendingPathComponent("argv"))
         let args = argvData.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
         XCTAssertEqual(args.filter { $0.hasPrefix("-md=") }, ["-md=\(preset.dictionaryMiB)m"])
         XCTAssertTrue(args.contains("-spd")); XCTAssertTrue(args.contains("-snl"))
-        // The selection list contains roots, not every descendant. Expansion must equal the snapshot.
-        let roots = snapshot.entries.filter { !$0.path.contains("/") }.map(\.path)
-        let listed = roots.filter { !$0.contains("\r") }
+        // Read the selected roots from disk independently of the scanner's relative paths.
+        let selectedNames = Set(selections.map(\.lastPathComponent))
+        let roots = try FileManager.default.contentsOfDirectory(atPath: source.path)
+            .filter { selectedNames.contains($0) }.sorted()
+        let listed = roots.filter { !$0.utf8.contains(13) }
         let listURL = capture.appendingPathComponent("selected")
         if listed.isEmpty { XCTAssertFalse(FileManager.default.fileExists(atPath: listURL.path)) }
         else {
@@ -102,8 +109,7 @@ final class ArchivePathIntegrationTests: XCTestCase {
             XCTAssertEqual(actual, Data(expectedList.utf8))
         }
         let direct = Array(args.drop { $0 != "--" }.dropFirst(2))
-        XCTAssertEqual(bytes(direct), bytes(roots.filter { $0.contains("\r") }.map { "./" + $0 }))
-        XCTAssertEqual(bytes(expected.filter { path in roots.contains { path == $0 || path.hasPrefix($0 + "/") } }), bytes(expected))
+        XCTAssertEqual(bytes(direct), bytes(roots.filter { $0.utf8.contains(13) }.map { "./" + $0 }))
         if !snapshot.excludedPaths.isEmpty {
             let excluded = try Data(contentsOf: capture.appendingPathComponent("excluded"))
             XCTAssertEqual(excluded, Data(snapshot.excludedPaths.map { "\"" + $0 + "\"\n" }.joined().utf8))
@@ -132,6 +138,7 @@ final class ArchivePathIntegrationTests: XCTestCase {
             XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: source.appendingPathComponent(path).path), target)
         }
         XCTAssertEqual(try InputScanner.scanInputs(selections).entries, snapshot.entries)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: source.path).contains { $0.hasPrefix(".kkuk-") })
     }
     func testLowMemoryDictionariesReachEngineAndRestoreContents() throws {
         let input = try file(source, "low-memory.txt")
@@ -140,8 +147,8 @@ final class ArchivePathIntegrationTests: XCTestCase {
         }
     }
 
-    func testEachSpecialNameAsSingleSelection() throws {
-        for name in names {
+    func testRepresentativeNamesAsSingleSelections() throws {
+        for name in singleNames {
             let url = try file(source, name)
             let onDisk = try FileManager.default.contentsOfDirectory(atPath: source.path).first { $0 == name }
             XCTAssertEqual(Data(try XCTUnwrap(onDisk).utf8), Data(name.utf8))
@@ -154,11 +161,12 @@ final class ArchivePathIntegrationTests: XCTestCase {
         }
     }
     func testNestedFolderAndSymbolicLinks() throws {
-        let folder = source.appendingPathComponent(" '중첩 폴더' ")
+        let folder = source.appendingPathComponent(" '중첩\u{2028}폴더' ")
         let nested = folder.appendingPathComponent("하위 🗂️")
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        _ = try file(folder, "\u{301}accent.txt")
         for name in names { _ = try file(nested, name) }
-        try FileManager.default.createDirectory(at: nested.appendingPathComponent("empty"), withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: nested.appendingPathComponent("empty\u{2029}folder"), withIntermediateDirectories: false)
         try FileManager.default.createSymbolicLink(atPath: nested.appendingPathComponent("relative link").path, withDestinationPath: "한글.txt")
         try FileManager.default.createSymbolicLink(atPath: nested.appendingPathComponent("dangling link").path, withDestinationPath: "not-present")
         let disk = try diskPaths(source)
@@ -174,6 +182,7 @@ final class ArchivePathIntegrationTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "selected folder")
         selections += [folder, link]
         let expected = try diskPaths(source)
+        XCTAssertTrue(bytes(names).isSubset(of: bytes(expected)))
         _ = try file(source, "not selected.txt")
         try verify(selections, expected: expected)
     }

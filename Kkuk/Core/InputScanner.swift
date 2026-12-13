@@ -42,14 +42,35 @@ public struct InputSnapshot: Sendable {
     public var archivePaths: Set<String> { Set(entries.map(\.path)) }
 }
 
+// 7-Zip reads list files one path per line. Finder's custom icon is the
+// only exception and must be passed directly when selected as a root.
+enum ArchiveFileName {
+    static let finderIcon = "Icon\r"
+
+    static func fitsList(_ path: String) -> Bool {
+        !path.utf8.contains(13) && !path.utf8.contains(10)
+    }
+
+    static func supports(_ name: String, type: FileAttributeType) -> Bool {
+        fitsList(name) || (name == finderIcon && type == .typeRegular)
+    }
+}
+
 public enum InputScanner {
+    // Standardizing a file URL can discard its host and select a different local file.
+    public static func isLocalFileURL(_ url: URL) -> Bool {
+        guard url.isFileURL, url.path.unicodeScalars.first == "/" else { return false }
+        let host = url.host ?? ""
+        return host.isEmpty || host.lowercased() == "localhost"
+    }
+
     public static func scanInputs(_ inputs: [URL], checkCancellation: () throws -> Void = {}) throws -> InputSnapshot {
         guard !inputs.isEmpty else { throw KkukError.inputMissing }
         var selections: [URL] = []
         var seen: Set<URL> = []
         for input in inputs {
             try checkCancellation()
-            guard input.isFileURL else { throw KkukError.inputMissing }
+            guard isLocalFileURL(input) else { throw KkukError.inputMissing }
             let selected = input.standardizedFileURL
             // Resolve ancestors, preserving a selected symbolic link and its output location.
             let normalized = selected.deletingLastPathComponent().resolvingSymlinksInPath()
@@ -76,14 +97,8 @@ public enum InputScanner {
     private static func collect(_ folder: URL, entries: inout [InputEntry], excludedPaths: inout [String],
                                 checkCancellation: () throws -> Void) throws {
         guard folder.path != "/" else { throw KkukError.systemRoot }
-        func visit(_ url: URL, path: String) throws {
+        func visit(_ url: URL, name: String, path: String) throws {
             try checkCancellation()
-            // Finder's custom folder icon is a regular file named Icon followed by CR.
-            // Other line breaks remain unsupported by the engine's line-based lists.
-            let isFinderIcon = url.lastPathComponent == "Icon\r" && !path.dropLast().contains("\r")
-            guard !path.contains("\n"), !path.contains("\r") || isFinderIcon else {
-                throw KkukError.unsupportedFileName(url.lastPathComponent)
-            }
             // Read type, identity and timestamps together without following symbolic links.
             var metadata = stat()
             guard lstat(url.path, &metadata) == 0 else {
@@ -99,8 +114,8 @@ public enum InputScanner {
             case mode_t(S_IFSOCK): type = .typeSocket
             default: type = .typeUnknown
             }
-            if isFinderIcon && type != .typeRegular {
-                throw KkukError.unsupportedFileName(url.lastPathComponent)
+            guard ArchiveFileName.supports(name, type: type) else {
+                throw KkukError.unsupportedFileName(path)
             }
             // Unix sockets are live communication endpoints, not archive data.
             // Classify by filesystem type, preserving regular files and symbolic links.
@@ -127,12 +142,12 @@ public enum InputScanner {
                 // URL path components can normalize Unicode. Keep the on-disk spelling
                 // for literal 7-Zip selection/exclusion matching, including NFC names.
                 for name in try FileManager.default.contentsOfDirectory(atPath: url.path) {
-                    try visit(url.appendingPathComponent(name), path: path + "/" + name)
+                    try visit(url.appendingPathComponent(name), name: name, path: path + "/" + name)
                 }
             }
         }
         let name = (try? folder.resourceValues(forKeys: [.nameKey]).name) ?? folder.lastPathComponent
-        try visit(folder, path: name)
+        try visit(folder, name: name, path: name)
     }
 }
 
