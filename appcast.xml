@@ -1,0 +1,20 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Kkuk</title>
+        <item>
+            <title>0.5.0</title>
+            <pubDate>Sun, 13 Dec 2026 18:04:35 +0900</pubDate>
+            <link>https://github.com/kameronkim/kkuk/releases/tag/v0.5.0</link>
+            <sparkle:version>7</sparkle:version>
+            <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/kameronkim/kkuk/releases/download/v0.5.0/Kkuk-v0.5.0-macOS-arm64.zip" length="4239233" type="application/octet-stream" sparkle:edSignature="V63xG9YXAoX9wod9/y00Mom8Yl5Eb/28OviqCiwF53z4GeEb8xhtcVayMjxKL2LiT44f+dFSBKM2bPWwrb/iAg=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: qLO2NmLWGh4aFUe0RE5J92GoKNKJdyTmCQ/Zlh6NCdxDEJv9hvX3bz+uVGZCWKpH4LKItJHsfmhbuFHblASvBg==
+length: 1203
+-->
