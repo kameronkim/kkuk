@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var progressWindow: NSWindow?
     private enum TerminationState {
-        case idle, confirming, waitingForSound, cancelling, requested
+        case idle, confirming, cancelling, requested
     }
     private var terminationState: TerminationState = .idle
     private var appIcon: NSImage?
@@ -35,8 +35,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         fileMenu.addItem(withTitle: L10n.text("Choose File or Folder…"), action: #selector(openInput), keyEquivalent: "o")
         fileItem.submenu = fileMenu
         NSApplication.shared.mainMenu = menu
-        model.onFinderTaskStarted = { [weak self] in self?.showServiceWindow(isNewRequest: true) }
-        let service = FinderCompressionService(model: model, rejectInput: { [weak self] in self?.finishRejectedService() }) { [weak self] isNewRequest in self?.showServiceWindow(isNewRequest: isNewRequest) }
+        model.onFinderTaskStarted = { [weak self] in self?.showServiceWindow() }
+        let service = FinderCompressionService(
+            model: model,
+            rejectInput: { [weak self] in self?.finishRejectedService() },
+            showCurrentWindow: { [weak self] in self?.showCurrentWindow() }
+        )
         finderService = service
         NSApplication.shared.servicesProvider = service
         // Services launch in the background; show their progress window only after receiving input.
@@ -69,12 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         progressWindow?.orderOut(nil)
         if let window { present(window) }
     }
-    func showServiceWindow(isNewRequest: Bool) {
-        if !isNewRequest {
-            if let progressWindow, progressWindow.isVisible || progressWindow.isMiniaturized { present(progressWindow) }
-            else if let window { present(window) }
-            return
-        }
+    private func showCurrentWindow() {
+        if let progressWindow, progressWindow.isVisible || progressWindow.isMiniaturized { present(progressWindow) }
+        else if let window { present(window) }
+    }
+    private func showServiceWindow() {
         model.onArchiveSucceeded = { [weak self] in self?.finishSuccessfulService() }
         if progressWindow == nil {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: FinderProgressView.height(hasError: false)),
@@ -106,17 +109,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if model.busy || !model.acceptsNewInput || progressWindow?.isVisible == true || progressWindow?.isMiniaturized == true {
-            showServiceWindow(isNewRequest: false)
+            showCurrentWindow()
         }
         else { showMainWindow() }
         return false
     }
     @objc func openInput() {
-        guard model.canChooseInput else { showServiceWindow(isNewRequest: false); return }
+        guard model.canChooseInput else { showCurrentWindow(); return }
         if model.chooseInput() { showMainWindow() }
     }
+    func windowDidBecomeKey(_ notification: Notification) { appUpdater.showPendingResult() }
+    func windowDidDeminiaturize(_ notification: Notification) { appUpdater.showPendingResult() }
+    func applicationDidUnhide(_ notification: Notification) { appUpdater.showPendingResult() }
+    func windowDidEndSheet(_ notification: Notification) {
+        // AppKit may still report the old sheet as attached during this notification.
+        DispatchQueue.main.async { [weak self] in self?.appUpdater.showPendingResult() }
+    }
     private func showUpdateResult(_ result: AppUpdateResult) {
-        guard let window, window.isVisible, window.attachedSheet == nil, appUpdater.canUpdate else { return }
+        guard let window else { return }
         let alert = NSAlert()
         switch result {
         case .available(let release):
@@ -128,6 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         case .current:
             alert.messageText = L10n.text("Kkuk is up to date.")
+        case .incompatible:
+            alert.messageText = L10n.text("No updates are available for this Mac.")
         case .pendingUpdate:
             alert.messageText = L10n.text("A previous update is pending.")
             alert.addButton(withTitle: L10n.text("Check Again"))
@@ -158,69 +170,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func finishSuccessfulService() {
         guard model.canFinishSession, terminationState == .idle else { return }
-        terminationState = .waitingForSound
-        model.acceptsNewInput = false
+        // Keep accepting Finder requests during playback. A new scan clears the old result.
         model.completionSound.whenFinished { [weak self] in
-            guard let self, self.terminationState == .waitingForSound else { return }
+            guard let self, self.terminationState == .idle, self.model.canFinishSession,
+                  !self.model.selectingInput else { return }
             self.closeProgressWindow()
         }
     }
     func closeProgressWindow() {
-        switch terminationState {
-        case .confirming, .cancelling, .requested: return
-        case .idle, .waitingForSound: break
-        }
-        terminationState = .requested
-        model.acceptsNewInput = false
+        guard terminationState == .idle else { return }
         NSApplication.shared.terminate(nil)
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        terminationReply(confirm: confirmQuit) { sender.reply(toApplicationShouldTerminate: true) }
+    }
+    private func confirmQuit(_ message: String) -> Bool {
+        let alert = NSAlert()
+        if let appIcon { alert.icon = appIcon.copy() as? NSImage }
+        alert.messageText = message
+        if model.busy {
+            alert.informativeText = L10n.text("The original will be kept. Temporary archives will be removed before quitting.")
+        }
+        alert.addButton(withTitle: L10n.text("Keep Working"))
+        alert.addButton(withTitle: L10n.text("Cancel and Quit"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+    func terminationReply(confirm: (String) -> Bool, reply: @escaping () -> Void) -> NSApplication.TerminateReply {
         switch terminationState {
         case .cancelling: return .terminateLater
         case .confirming: return .terminateCancel
-        case .idle, .waitingForSound, .requested: break
+        case .requested: return .terminateNow
+        case .idle: break
         }
-        guard model.busy else {
-            terminationState = .requested
-            model.acceptsNewInput = false
-            model.discardFinderQueue()
-            return .terminateNow
-        }
+        let wasBusy = model.busy
+        let hasQueue = !model.pendingFinderRequests.isEmpty
         model.acceptsNewInput = false
-        if terminationState != .requested {
-            let previousState = terminationState
+        if model.hasUnfinishedWork {
             terminationState = .confirming
-            let alert = NSAlert()
-            if let appIcon { alert.icon = appIcon.copy() as? NSImage }
-            alert.messageText = L10n.text(model.pendingFinderRequests.isEmpty ? "Cancel the current task and quit?" : "Cancel the current and queued tasks and quit?")
-            alert.informativeText = L10n.text("The original will be kept. Temporary archives will be removed before quitting.")
-            alert.addButton(withTitle: L10n.text("Keep Working")); alert.addButton(withTitle: L10n.text("Cancel and Quit"))
-            let response = alert.runModal()
-            guard response == .alertSecondButtonReturn else {
-                terminationState = previousState
-                model.acceptsNewInput = previousState == .idle
-                if !model.busy, model.error == nil {
-                    DispatchQueue.main.async {
-                        if !self.model.resumeFinderQueue() { self.model.finishCompletedWork() }
-                    }
+            let message = wasBusy
+                ? L10n.text(hasQueue ? "Cancel the current and queued tasks and quit?" : "Cancel the current task and quit?")
+                : L10n.text("Cancel queued tasks and quit?")
+            guard confirm(message) else {
+                terminationState = .idle
+                model.acceptsNewInput = true
+                // Work can finish during runModal. Preserve a queue already paused before the alert.
+                if wasBusy, !model.busy {
+                    DispatchQueue.main.async { self.model.advanceIfReady() }
                 }
                 return .terminateCancel
             }
-            terminationState = .requested
         }
+        terminationState = .requested
         model.discardFinderQueue()
-        if model.canCancel {
+        if model.busy {
             terminationState = .cancelling
             model.onTaskFinished = { [weak self, weak model] in
                 model?.onTaskFinished = nil
                 self?.terminationState = .requested
-                sender.reply(toApplicationShouldTerminate: true)
+                reply()
             }
             model.cancel()
             return .terminateLater
         }
-        // No active scan or archive remains.
-        terminationState = .requested
         return .terminateNow
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {

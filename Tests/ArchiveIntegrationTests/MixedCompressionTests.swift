@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import KkukTestSupport
 @testable import KkukCore
 
 final class MixedCompressionTests: XCTestCase {
@@ -16,7 +17,7 @@ final class MixedCompressionTests: XCTestCase {
     private var secondPass: Bool { fm.fileExists(atPath: root.appendingPathComponent("engine.append").path) }
 
     override func setUpWithError() throws {
-        engine = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["KKUK_7ZZ_PATH"]))
+        engine = try requireEngineURL()
         root = fm.temporaryDirectory.appendingPathComponent("kkuk-mixed-\(UUID())")
         try fm.createDirectory(at: input.appendingPathComponent("자료 폴더/빈 폴더"), withIntermediateDirectories: true)
         try sentinel.write(to: existing)
@@ -88,6 +89,37 @@ final class MixedCompressionTests: XCTestCase {
                            try Data(contentsOf: input.appendingPathComponent(name)))
         }
         XCTAssertEqual(try InputScanner.scan(input).entries, snapshot.entries)
+        try checkFiles(result)
+    }
+
+    func testLargerMixedDictionaryWinsAcrossALongBinaryGapAndRestoresBothGroups() throws {
+        let larger = CompressionPreset(dictionaryMiB: 128)
+        try XCTSkipUnless(MemoryBudget.current() >= larger.estimatedMemoryBytes, "128 MiB dictionary requires 1664 MiB")
+        // Repeat the image payload beyond the default dictionary while keeping the text in its own block.
+        let binary = input.appendingPathComponent(image)
+        let block = try Data(contentsOf: binary)
+        let file = try FileHandle(forWritingTo: binary)
+        try file.seek(toOffset: 65 * 1_048_576)
+        try file.write(contentsOf: block)
+        try file.close()
+
+        let snapshot = try InputScanner.scan(input)
+        var verified: [Int] = []
+        let result = try ArchiveJob(engine: engine).executeBesideInput(
+            snapshot: snapshot, preset: preset, onProgress: { event in
+                if event.stage == .checkingContents { verified.append(event.attempt) }
+            })
+        XCTAssertEqual(verified, Array(1...7))
+        XCTAssertEqual(result.trials.map(\.method), [.lzma2, .ppmd16, .lzma2LC4, .lzma2, .lzma2LC4, .mixed, .mixed])
+        XCTAssertEqual(result.trials.map(\.dictionaryMiB), [64, nil, 64, 128, 128, 64, 128])
+        XCTAssertEqual(result.selectedIndex, 6)
+        XCTAssertTrue(result.trials.dropLast().allSatisfy { $0.archiveBytes > result.archiveBytes })
+        let restored = try extractMixed(result).appendingPathComponent("example")
+        XCTAssertEqual(try InputScanner.scan(restored).archivePaths, snapshot.archivePaths)
+        for name in [text, image] {
+            XCTAssertTrue(fm.contentsEqual(atPath: input.appendingPathComponent(name).path,
+                                            andPath: restored.appendingPathComponent(name).path))
+        }
         try checkFiles(result)
     }
 

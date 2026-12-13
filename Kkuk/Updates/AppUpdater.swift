@@ -9,7 +9,7 @@ struct AppRelease: Codable, Equatable {
 
 enum AppUpdateResult: Equatable {
     case available(AppRelease)
-    case current, pendingUpdate, unavailable
+    case current, incompatible, pendingUpdate, unavailable
 
     var release: AppRelease? {
         if case .available(let release) = self { return release }
@@ -44,6 +44,8 @@ final class AppUpdater: NSObject, ObservableObject, NSMenuItemValidation {
     @Published private(set) var installing = false
     private var verifiedKey: String?
     private var manualRequested = false
+    private var pendingResult: AppUpdateResult?
+    private var resultObservation: AnyCancellable?
     private var reservedForRelaunch = false
     private var canShowResult: () -> Bool = { true }
     var onManualResult: ((AppUpdateResult) -> Void)?
@@ -114,10 +116,31 @@ final class AppUpdater: NSObject, ObservableObject, NSMenuItemValidation {
         check(manual: true)
     }
 
+    private func reportManualResult(_ result: AppUpdateResult) {
+        pendingResult = result
+        // Read the final state after a scan, input selection or queue transition.
+        resultObservation = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in
+            self?.showPendingResult()
+        }
+        showPendingResult()
+    }
+
+    func showPendingResult() {
+        guard let result = pendingResult, canUpdate, canShowResult(), let onManualResult else { return }
+        clearPendingResult()
+        onManualResult(result)
+    }
+
+    private func clearPendingResult() {
+        pendingResult = nil
+        resultObservation = nil
+    }
+
     private func check(manual: Bool) {
         guard let engine, !installing else { return }
-        manualRequested = manualRequested || manual
+        manualRequested = manualRequested || manual || pendingResult != nil
         guard !checking else { return }
+        clearPendingResult()
         checking = true
         let key = engine.cacheKey
         verifiedKey = nil
@@ -141,12 +164,13 @@ final class AppUpdater: NSObject, ObservableObject, NSMenuItemValidation {
             let notify = self.manualRequested
             self.manualRequested = false
             self.checking = false
-            if notify && self.canUpdate { self.onManualResult?(current) }
+            if notify { self.reportManualResult(current) }
         }
     }
 
     func install(_ requested: AppRelease) {
         guard canInstall, requested == release, let engine, let key = verifiedKey else { return }
+        clearPendingResult()
         installing = true
         do {
             try engine.install(requested, offerKey: key) { [weak self] action in
@@ -165,7 +189,7 @@ final class AppUpdater: NSObject, ObservableObject, NSMenuItemValidation {
             }
         } catch {
             installing = false
-            onManualResult?(.unavailable)
+            reportManualResult(.unavailable)
         }
     }
 }

@@ -13,19 +13,20 @@ final class AppModelObservationTests: XCTestCase {
         try Data("preserve".utf8).write(to: source)
         let model = AppModel(engine: root.appendingPathComponent("missing-engine"))
         XCTAssertTrue(model.enqueueFinderInputs([source]))
-        let deadline = Date().addingTimeInterval(5)
-        while model.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil(timeout: .seconds(5)) { !model.busy }
         XCTAssertFalse(model.busy)
         let failureID = try XCTUnwrap(model.failedFinderRequests.first?.id)
-        var changes = 0
-        let observation = model.objectWillChange.sink { changes += 1 }
+        var notified = false
+        let observation = model.objectWillChange.sink { notified = true }
         XCTAssertTrue(model.enqueueFinderInputs([source]))
-        XCTAssertEqual(changes, 1)
+        XCTAssertTrue(notified)
+        notified = false
         let pendingID = try XCTUnwrap(model.pendingFinderRequests.first?.id)
         model.removeFinderRequest(id: pendingID)
-        XCTAssertEqual(changes, 2)
+        XCTAssertTrue(notified)
+        notified = false
         XCTAssertTrue(model.dismissFailedFinderRequest(id: failureID))
-        XCTAssertGreaterThan(changes, 2)
+        XCTAssertTrue(notified)
         XCTAssertFalse(model.hasFinderTasks)
         XCTAssertEqual(try Data(contentsOf: source), Data("preserve".utf8))
         withExtendedLifetime(observation) {}

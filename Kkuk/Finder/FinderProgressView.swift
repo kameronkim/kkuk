@@ -22,7 +22,7 @@ struct FinderProgressView: View {
                 .frame(width: 28).padding(.top, 13)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text(model.selectedInputCount > 1 ? L10n.format("%d items", model.selectedInputCount) : (model.selectedInput?.lastPathComponent ?? L10n.text("Kkuk")))
+                    Text(verbatim: model.selectedInputCount > 1 ? L10n.format("%d items", model.selectedInputCount) : (model.selectedInput?.lastPathComponent ?? L10n.text("Kkuk")))
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
@@ -31,8 +31,8 @@ struct FinderProgressView: View {
                     }
                     Button(action: close) { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(KkukTheme.secondary)
-                        .help(L10n.text(model.busy ? "Cancel and Quit" : "Close"))
-                        .accessibilityLabel(L10n.text(model.busy ? "Cancel and Quit" : "Close"))
+                        .help(L10n.text(model.hasUnfinishedWork ? "Cancel and Quit" : "Close"))
+                        .accessibilityLabel(L10n.text(model.hasUnfinishedWork ? "Cancel and Quit" : "Close"))
                 }
                 OperationDivider(busy: model.busy && (!model.scanning || model.showsScanGauge), progress: model.progress)
                     .frame(height: 2)
@@ -42,6 +42,7 @@ struct FinderProgressView: View {
                         if let error = model.error {
                             HStack(alignment: .top, spacing: 6) {
                                 Text(error).font(.system(size: 10)).lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 if let path = model.errorRelativePath {
                                     ErrorDetailsButton(relativePath: path).font(.system(size: 10))
                                 }
@@ -49,23 +50,24 @@ struct FinderProgressView: View {
                         }
                     }.foregroundStyle(KkukTheme.secondary)
                     Spacer(minLength: 0)
-                    if model.busy {
-                        if let progress = model.progress {
+                    switch model.operationAction {
+                    case .cancel:
+                        if let progress = model.progress, !model.isCancelling {
                             Text("\(Int(min(max(progress, 0), 1) * 100))%")
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(KkukTheme.secondary)
                         }
-                        if model.canCancel {
-                            Button(L10n.text("Cancel current task"), action: model.cancelCurrentTask)
-                                .buttonStyle(.plain).font(.system(size: 10))
-                                .disabled(!model.canCancelCurrentTask)
-                        }
-                    } else if !model.pendingFinderRequests.isEmpty {
+                        Button(L10n.text("Cancel current task"), action: model.cancelCurrentTask)
+                            .buttonStyle(.plain).font(.system(size: 10))
+                            .disabled(!model.canCancelCurrentTask)
+                    case .resumeQueue:
                         Button(L10n.text("Continue queue")) { model.resumeFinderQueue() }
                             .buttonStyle(.plain).font(.system(size: 10))
-                    } else if model.result != nil {
+                    case .reveal:
                         Button(L10n.text("Show in Finder"), action: model.reveal)
                             .buttonStyle(.plain).font(.system(size: 10))
+                    case .compress:
+                        EmptyView()
                     }
                 }
             }

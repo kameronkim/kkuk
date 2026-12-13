@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import FinderSessionUnderTest
+import KkukFinderSession
 
 final class FinderTaskSessionTests: XCTestCase {
     private let input = URL(fileURLWithPath: "/test/source")
@@ -10,17 +10,6 @@ final class FinderTaskSessionTests: XCTestCase {
         let request = try XCTUnwrap(session.startNext())
         session.fail(reason: reason)
         return request
-    }
-
-    func testDismissLastFailureThenStartNewRequest() throws {
-        var session = FinderTaskSession()
-        let failed = try failRequest(&session)
-        XCTAssertTrue(session.dismiss(id: failed.id))
-        session.enqueue([input])
-        let next = try XCTUnwrap(session.startNext())
-        XCTAssertNotEqual(next.id, failed.id)
-        XCTAssertTrue(session.failures.isEmpty)
-        XCTAssertEqual(session.active?.id, next.id)
     }
 
     func testDismissDoesNotActivateExistingWaitingWork() throws {
@@ -33,6 +22,10 @@ final class FinderTaskSessionTests: XCTestCase {
         XCTAssertEqual(session.pending.map(\.id), [waiting.id])
         XCTAssertFalse(session.canFinish(busy: false, acceptsInput: true, hasResult: true))
         XCTAssertEqual(session.startNext()?.id, waiting.id)
+        XCTAssertFalse(session.canFinish(busy: false, acceptsInput: true, hasResult: true))
+        session.fail(reason: nil)
+        XCTAssertTrue(session.failures.isEmpty)
+        XCTAssertTrue(session.canFinish(busy: false, acceptsInput: true, hasResult: true))
     }
 
     func testRetrySuccessRemovesOnlyTheExactRequestEvenForIdenticalInputs() throws {
@@ -58,6 +51,12 @@ final class FinderTaskSessionTests: XCTestCase {
         XCTAssertFalse(session.dismiss(id: UUID()))
         XCTAssertNil(session.startRetry(id: a.id))
         XCTAssertEqual(session.failures.map(\.id), [b.id])
+        XCTAssertTrue(session.dismiss(id: b.id))
+        session.enqueue([input])
+        let next = try XCTUnwrap(session.startNext())
+        XCTAssertNotEqual(next.id, b.id)
+        XCTAssertTrue(session.failures.isEmpty)
+        XCTAssertEqual(session.active?.id, next.id)
     }
 
     func testNoSuccessfulResultNeverFinishesIncludingAfterLastDismissal() throws {
@@ -76,6 +75,8 @@ final class FinderTaskSessionTests: XCTestCase {
         let failed = try failRequest(&session)
         session.enqueue([input])
         let waitingID = try XCTUnwrap(session.pending.first?.id)
+        XCTAssertNil(session.startRetry(id: UUID()))
+        XCTAssertNil(session.active)
         XCTAssertEqual(session.startRetry(id: failed.id)?.id, failed.id)
         XCTAssertFalse(session.canDismiss(id: failed.id))
         XCTAssertFalse(session.dismiss(id: failed.id))
@@ -84,6 +85,11 @@ final class FinderTaskSessionTests: XCTestCase {
         XCTAssertEqual(session.pending.map(\.id), [waitingID])
         XCTAssertEqual(session.active?.id, failed.id)
         XCTAssertFalse(session.canFinish(busy: false, acceptsInput: true, hasResult: true))
+        session.succeed()
+        XCTAssertEqual(session.startNext()?.id, waitingID)
+        XCTAssertTrue(session.pending.isEmpty)
+        XCTAssertEqual(session.active?.id, waitingID)
+        XCTAssertNil(session.startNext())
     }
 
     func testCancelingRetryKeepsItsFailureAndReleasesActiveRequest() throws {
@@ -96,6 +102,16 @@ final class FinderTaskSessionTests: XCTestCase {
         XCTAssertEqual(session.failures.first?.reason, "Original failure")
     }
 
+    func testUnrelatedSuccessKeepsPreviousFailure() throws {
+        var session = FinderTaskSession()
+        let failed = try failRequest(&session)
+        session.enqueue([URL(fileURLWithPath: "/test/other")])
+        XCTAssertNotNil(session.startNext())
+        session.succeed()
+        XCTAssertEqual(session.failures.map(\.id), [failed.id])
+        XCTAssertFalse(session.canFinish(busy: false, acceptsInput: true, hasResult: true))
+    }
+
     func testRepeatedRetryFailureUpdatesSameRecord() throws {
         var session = FinderTaskSession()
         let failed = try failRequest(&session, reason: "First failure")
@@ -104,6 +120,9 @@ final class FinderTaskSessionTests: XCTestCase {
         XCTAssertEqual(session.failures.map(\.id), [failed.id])
         XCTAssertEqual(session.failures.first?.reason, "New failure")
         XCTAssertNil(session.active)
+        XCTAssertNotNil(session.startRetry(id: failed.id))
+        session.succeed()
+        XCTAssertTrue(session.canFinish(busy: false, acceptsInput: true, hasResult: true))
     }
 
     func testRemovingPendingRequestsDoesNotRemoveFailuresOrActiveWork() throws {

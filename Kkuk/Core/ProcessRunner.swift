@@ -92,6 +92,12 @@ public final class ProcessRunner: @unchecked Sendable {
         try checkCancellation()
         guard process.terminationStatus == 0 else {
             let text = String(decoding: transcript, as: UTF8.self)
+            // 7zz exits with status 2 for many failures. Only trust its final system error record.
+            let lines = text.split(whereSeparator: \.isNewline).suffix(2)
+            if process.terminationStatus == 2, lines.first == "System ERROR:", let error = lines.last,
+               error.hasPrefix("errno=\(ENOSPC) :") || error.hasPrefix("errno=\(EDQUOT) :") {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
             throw KkukError.engineFailed(status: process.terminationStatus, details: String(text.suffix(1400)))
         }
     }

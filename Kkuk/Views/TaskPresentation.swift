@@ -1,11 +1,16 @@
 import Foundation
 import Darwin
 import KkukCore
+import KkukFinderSession
 
 extension FinderCompressionRequest {
+    var sourceFolderName: String {
+        inputs.first?.deletingLastPathComponent().lastPathComponent ?? ""
+    }
     var title: String {
         guard let first = inputs.first else { return L10n.text("Kkuk") }
-        return inputCount == 1 ? first.lastPathComponent : L10n.format("%@ and %d more", first.lastPathComponent, inputCount - 1)
+        let name = first.lastPathComponent
+        return inputCount == 1 ? name : L10n.format("%@ and %d more", name, inputCount - 1)
     }
 }
 
@@ -19,7 +24,7 @@ enum TaskPresentation {
             case .inputMissing: key = "Choose a file or folder to compress."
             case .differentInputLocations: key = "Choose items in the same folder."
             case .systemRoot: key = "Choose a file or folder instead of the system root."
-            case .unsupportedFileName: key = "Rename files containing line breaks, then choose the input again."
+            case .unsupportedFileName: key = "Unsupported name format."
             case .unsupportedInput: key = "Choose a regular file or folder."
             case .unsupportedEntry: key = "This folder contains an unsupported item."
             case .engineUnavailable: key = "Reinstall the app, then try again."
@@ -51,17 +56,24 @@ enum TaskPresentation {
         }
         return L10n.text("Check the source and destination, then try again.")
     }
+
     static func unsupportedItemPath(_ failure: Error) -> String? {
-        guard let error = failure as? KkukError,
-              case .unsupportedEntry(let path) = error else { return nil }
-        // Only scanner-provided relative item names are eligible for details.
-        // Never fall back to localizedDescription or an engine transcript.
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !components.isEmpty,
-              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-              !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        // Only accept scanner paths, never error descriptions or engine transcripts.
+        let path: String
+        switch failure {
+        case KkukError.unsupportedEntry(let relativePath):
+            guard !relativePath.utf8.contains(10), !relativePath.utf8.contains(13) else { return nil }
+            path = relativePath
+        case KkukError.unsupportedFileName(let relativePath):
+            path = relativePath
+        default: return nil
+        }
+        let components = path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard !path.utf8.contains(0), !components.isEmpty,
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
         return path
     }
+
     static func bytes(_ value: UInt64) -> String {
         if value < 1_000 { return exactBytes(value) }
         return ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
@@ -86,10 +98,10 @@ enum TaskPresentation {
         if archive > original { return L10n.format("%@ larger", bytes(archive - original)) }
         let saved = original - archive
         let amount = L10n.format("%@ saved", exact ? exactBytes(saved) : bytes(saved))
-        let percent = Double(saved) / Double(original) * 100
-        // Never round a real saving to 0.0% or a nonempty archive to 100.0%.
-        if percent < 0.05 || percent >= 99.95 { return amount }
-        return amount + " · " + L10n.format("%.1f%% smaller", percent)
+        // Decide whether to show a percentage at the same precision used for display.
+        let tenths = (Double(saved) / Double(original) * 1_000).rounded(.toNearestOrEven)
+        guard tenths > 0, tenths < 1_000 else { return amount }
+        return amount + " · " + L10n.format("%.1f%% smaller", tenths / 10)
     }
 
     static func status(for event: ArchiveProgress) -> String {
@@ -102,14 +114,5 @@ enum TaskPresentation {
         case .finished: return L10n.text("Compression and verification complete")
         }
         return event.total > 1 ? "\(label) · \(event.attempt)/\(event.total)" : label
-    }
-
-    static func methodName(_ method: ArchiveMethod) -> String {
-        switch method {
-        case .lzma2: return "LZMA2"
-        case .lzma2LC4: return "LZMA2 · lc=4"
-        case .ppmd16: return "PPMd 16"
-        case .mixed: return L10n.text("Mixed compression")
-        }
     }
 }

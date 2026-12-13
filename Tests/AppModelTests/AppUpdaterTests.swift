@@ -30,8 +30,7 @@ final class AppUpdaterTests: XCTestCase {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         XCTAssertTrue(model.enqueueFinderInputs([missing]))
         XCTAssertFalse(updater.canUpdate)
-        let deadline = Date().addingTimeInterval(5)
-        while model.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil(timeout: .seconds(5)) { !model.busy }
         XCTAssertFalse(updater.canUpdate)
         let failure = try XCTUnwrap(model.failedFinderRequests.first)
         XCTAssertTrue(model.dismissFailedFinderRequest(id: failure.id))
@@ -83,6 +82,53 @@ extension AppUpdaterTests {
         probe.reply?(.current)
         XCTAssertEqual(alerts, [.unavailable, .current])
         XCTAssertTrue(probe.requests.isEmpty)
+    }
+
+    @MainActor func testSharedManualCheckReportsOnceAfterInputScan() async throws {
+        let probe = UpdateProbe()
+        probe.cacheKey = UUID().uuidString
+        let model = AppModel()
+        let updater = AppUpdater(model: model, engine: probe, preferences: .standard, version: "0.5.0", build: "7")
+        var alerts: [AppUpdateResult] = []
+        updater.onManualResult = { alerts.append($0) }
+        updater.checkOnLaunch(isDirect: true)
+        updater.checkForUpdates()
+        XCTAssertEqual(probe.checks, 1)
+        model.analyze(URL(fileURLWithPath: #filePath))
+        XCTAssertTrue(model.busy)
+        probe.reply?(.current)
+        XCTAssertFalse(updater.checking)
+        XCTAssertTrue(alerts.isEmpty)
+        try await waitUntil(timeout: .seconds(5)) { !alerts.isEmpty }
+        XCTAssertFalse(model.busy)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(alerts, [.current])
+        updater.showPendingResult()
+        XCTAssertEqual(alerts, [.current])
+    }
+
+    @MainActor func testManualResultWaitsForWindowAndIdleSession() async {
+        let probe = UpdateProbe()
+        probe.cacheKey = UUID().uuidString
+        let model = AppModel()
+        let updater = AppUpdater(model: model, engine: probe, preferences: .standard, version: "0.5.0", build: "7")
+        var visible = true
+        updater.addMenuItem(to: NSMenu()) { visible }
+        var alerts: [AppUpdateResult] = []
+        updater.onManualResult = { alerts.append($0) }
+        updater.checkForUpdates()
+        visible = false
+        probe.reply?(.incompatible)
+        XCTAssertTrue(alerts.isEmpty)
+        model.acceptsNewInput = false
+        visible = true
+        updater.showPendingResult()
+        XCTAssertTrue(alerts.isEmpty)
+        model.acceptsNewInput = true
+        updater.showPendingResult()
+        updater.showPendingResult()
+        XCTAssertEqual(alerts, [.incompatible])
+        XCTAssertFalse(updater.canInstall)
     }
 
     @MainActor func testCachedOfferCannotInstallAndExpiresAfterOneDayOrBuildChange() async throws {
@@ -176,8 +222,7 @@ extension AppUpdaterTests {
         XCTAssertEqual(probe.isIdle?(), false)
         XCTAssertEqual(probe.canRelaunch?(), false)
         probe.finish?(.keep)
-        let deadline = Date().addingTimeInterval(5)
-        while model.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil(timeout: .seconds(5)) { !model.busy }
         XCTAssertEqual(model.pendingFinderRequests.count, 1)
         XCTAssertEqual(model.failedFinderRequests.count, 1)
         XCTAssertTrue(model.acceptsNewInput)
@@ -206,8 +251,7 @@ extension AppUpdaterTests {
         let updater = AppUpdater(model: model)
         XCTAssertTrue(model.loadDroppedInput(NSItemProvider()))
         XCTAssertFalse(updater.canUpdate)
-        let deadline = Date().addingTimeInterval(5)
-        while model.selectingInput && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await waitUntil(timeout: .seconds(5)) { !model.selectingInput }
         XCTAssertTrue(updater.canUpdate)
     }
 
