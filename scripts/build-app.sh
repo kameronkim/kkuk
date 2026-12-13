@@ -32,18 +32,14 @@ chmod 755 "$app/Contents/MacOS/Kkuk" "$app/Contents/Helpers/7zz"
 cp "$root/Kkuk/Resources/Licenses/7zip-LICENSE.txt" "$root/Kkuk/Resources/Licenses/7zip-COPYING.txt" "$root/Kkuk/Resources/Licenses/NOTICE.md" "$app/Contents/Resources/Licenses/"
 cp -R "$root/Kkuk/Resources/en.lproj" "$root/Kkuk/Resources/ko.lproj" "$app/Contents/Resources/"
 cp "$root/Kkuk/Resources/Info.plist" "$app/Contents/Info.plist"
+# Isolated update tests can substitute their own public key.
 if [[ -n "${KKUK_UPDATE_PUBLIC_KEY:-}" ]]; then
     plist="$app/Contents/Info.plist"
     if ! [[ "$KKUK_UPDATE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
         echo "Expected a base64-encoded Kkuk Ed25519 public key." >&2
         exit 1
     fi
-    plutil -insert SUPublicEDKey -string "$KKUK_UPDATE_PUBLIC_KEY" "$plist"
-    plutil -insert SUFeedURL -string "https://raw.githubusercontent.com/kameronkim/kkuk/main/appcast.xml" "$plist"
-    plutil -insert SURequireSignedFeed -bool true "$plist"
-    plutil -insert SUVerifyUpdateBeforeExtraction -bool true "$plist"
-    plutil -insert SUEnableAutomaticChecks -bool false "$plist"
-    plutil -insert SUAutomaticallyUpdate -bool false "$plist"
+    plutil -replace SUPublicEDKey -string "$KKUK_UPDATE_PUBLIC_KEY" "$plist"
 fi
 xcrun actool "$root/Kkuk/Resources/Assets.xcassets" --compile "$app/Contents/Resources" \
     --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \

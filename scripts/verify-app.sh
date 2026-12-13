@@ -47,26 +47,24 @@ if sys.argv[2] == "--localizations":
 with (Path(sys.argv[2]) / "Contents/Info.plist").open("rb") as plist:
     info = plistlib.load(plist)
 
-# Local builds omit Sparkle settings. Any update configuration must satisfy AppUpdater.configured.
 flags = {
     "SURequireSignedFeed": True,
     "SUVerifyUpdateBeforeExtraction": True,
     "SUEnableAutomaticChecks": False,
     "SUAutomaticallyUpdate": False,
 }
-if info.keys() & (flags.keys() | {"SUPublicEDKey", "SUFeedURL"}):
-    key = info.get("SUPublicEDKey")
-    try:
-        decoded = base64.b64decode(key, validate=True) if isinstance(key, str) else b""
-    except (ValueError, binascii.Error):
-        decoded = b""
-    if len(decoded) != 32:
-        sys.exit("Missing or invalid SUPublicEDKey")
-    if info.get("SUFeedURL") != "https://raw.githubusercontent.com/kameronkim/kkuk/main/appcast.xml":
-        sys.exit("Missing or invalid SUFeedURL")
-    for name, value in flags.items():
-        if info.get(name) is not value:
-            sys.exit(f"Expected {name} to be {value}")
+key = info.get("SUPublicEDKey")
+try:
+    decoded = base64.b64decode(key, validate=True) if isinstance(key, str) else b""
+except (ValueError, binascii.Error):
+    decoded = b""
+if len(decoded) != 32:
+    sys.exit("Missing or invalid SUPublicEDKey")
+if info.get("SUFeedURL") != "https://raw.githubusercontent.com/kameronkim/kkuk/main/appcast.xml":
+    sys.exit("Missing or invalid SUFeedURL")
+for name, value in flags.items():
+    if info.get(name) is not value:
+        sys.exit(f"Expected {name} to be {value}")
 PY
 if [[ "$1" == --localizations ]]; then exit 0; fi
 
