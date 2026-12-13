@@ -93,6 +93,8 @@ final class AppUpdater: NSObject, ObservableObject, NSMenuItemValidation {
         item.target = self
     }
 
+    var hasPendingManualCheck: Bool { manualRequested || pendingResult != nil }
+
     var canUpdate: Bool {
         model.acceptsNewInput && !model.busy && !model.hasFinderTasks && !model.selectingInput
     }
@@ -138,7 +140,7 @@ final class AppUpdater: NSObject, ObservableObject, NSMenuItemValidation {
 
     private func check(manual: Bool) {
         guard let engine, !installing else { return }
-        manualRequested = manualRequested || manual || pendingResult != nil
+        manualRequested = manual || hasPendingManualCheck
         guard !checking else { return }
         clearPendingResult()
         checking = true

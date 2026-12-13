@@ -92,7 +92,9 @@ extension AppUpdaterTests {
         var alerts: [AppUpdateResult] = []
         updater.onManualResult = { alerts.append($0) }
         updater.checkOnLaunch(isDirect: true)
+        XCTAssertFalse(updater.hasPendingManualCheck)
         updater.checkForUpdates()
+        XCTAssertTrue(updater.hasPendingManualCheck)
         XCTAssertEqual(probe.checks, 1)
         model.analyze(URL(fileURLWithPath: #filePath))
         XCTAssertTrue(model.busy)
@@ -119,6 +121,7 @@ extension AppUpdaterTests {
         updater.checkForUpdates()
         visible = false
         probe.reply?(.incompatible)
+        XCTAssertTrue(updater.hasPendingManualCheck)
         XCTAssertTrue(alerts.isEmpty)
         model.acceptsNewInput = false
         visible = true
@@ -128,6 +131,7 @@ extension AppUpdaterTests {
         updater.showPendingResult()
         updater.showPendingResult()
         XCTAssertEqual(alerts, [.incompatible])
+        XCTAssertFalse(updater.hasPendingManualCheck)
         XCTAssertFalse(updater.canInstall)
     }
 
