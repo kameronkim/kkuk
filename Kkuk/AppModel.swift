@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import KkukCore
+import KkukFinderSession
 
 @MainActor
 final class AppModel: ObservableObject {

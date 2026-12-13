@@ -1,4 +1,5 @@
 import SwiftUI
+import KkukFinderSession
 
 struct FinderQueueButton: View {
     @ObservedObject var model: AppModel

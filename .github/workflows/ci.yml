@@ -21,15 +21,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check English and Korean strings
-        run: python3 Scripts/check-localizations.py
       - name: Test benchmark driver
         run: python3 -m unittest discover -s Benchmarks
-      - name: Test scanner and path parser without 7-Zip
-        run: bash Scripts/test.sh core-unit
-      - name: Test production session logic without AppKit or 7-Zip
-        run: bash Scripts/test.sh session
-
       - name: Download and verify 7-Zip 26.03
         shell: bash
         run: |
@@ -45,16 +38,28 @@ jobs:
           python3 Benchmarks/benchmark.py run --dataset source=Kkuk/Core \
             --engine "$KKUK_7ZZ_PATH" --methods ppmd16 lzma2-lc4 \
             --repeats 1 --output "$RUNNER_TEMP/kkuk-comparison"
-      - name: Test archive paths and extracted contents with real 7-Zip
-        run: bash Scripts/test.sh core-integration
-      - name: Test real AppModel and compression integration
-        run: bash Scripts/test.sh app-model
-      - name: Verify the release bundle with Sparkle
+          python3 - "$RUNNER_TEMP/kkuk-comparison/results.csv" <<'PY'
+          import csv, sys
+          with open(sys.argv[1], newline="", encoding="utf-8") as results:
+              rows = list(csv.DictReader(results))
+          if sorted(row["method"] for row in rows) != ["lzma2", "lzma2-lc4", "ppmd16"]:
+              sys.exit("Expected one run for each of the three compression methods.")
+          for row in rows:
+              if row["status"] != "ok" or not row["verification"]:
+                  sys.exit(f'{row["method"]}: restoration not verified ({row["status"]})')
+          PY
+      - name: Run all Swift tests with an isolated volume for disk space failures
+        shell: bash
         run: |
-          app="$(bash Scripts/build-app.sh)"
-          for binary in MacOS/Kkuk Helpers/7zz Frameworks/Sparkle.framework/Sparkle; do
-            xcrun lipo "$app/Contents/$binary" -verify_arch arm64
-          done
-          test -s "$app/Contents/Resources/Licenses/Sparkle.txt"
-          otool -l "$app/Contents/MacOS/Kkuk" | grep -F '@executable_path/../Frameworks'
+          volume="$(mktemp -d /private/tmp/kkuk-volume.XXXXXXXX)"
+          image="$RUNNER_TEMP/kkuk-space.dmg"
+          hdiutil create -size 52m -fs HFS+ -volname KkukTest -layout NONE "$image"
+          hdiutil attach -nobrowse -noautoopen -mountpoint "$volume" "$image"
+          trap 'hdiutil detach "$volume" && rmdir "$volume"' EXIT
+          mkdir -m 700 "$volume/qa"
+          KKUK_QA_VOLUME="$volume/qa" swift test --force-resolved-versions
+      - name: Build and verify the release bundle and localizations
+        run: |
+          app="$(scripts/build-app.sh)"
+          scripts/verify-app.sh "$app"
           git diff --exit-code -- Package.resolved

@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import KkukCore
+import KkukFinderSession
 
 extension FinderCompressionRequest {
     var title: String {
