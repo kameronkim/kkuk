@@ -9,9 +9,11 @@ final class InputSelectionControllerTests: XCTestCase {
         XCTAssertEqual(InputSelectionController.fileURL(from: file as NSURL), file)
         XCTAssertEqual(InputSelectionController.fileURL(from: file.dataRepresentation as NSData), file)
         XCTAssertNil(InputSelectionController.fileURL(from: URL(string: "https://example.com/a")! as NSURL))
-        let remote = try XCTUnwrap(URL(string: "file://example.invalid/tmp/a"))
-        XCTAssertNil(InputSelectionController.fileURL(from: remote as NSURL))
-        XCTAssertNil(InputSelectionController.fileURL(from: remote.dataRepresentation as NSData))
+        for authority in ["example.invalid", "%FF", "user@localhost", "user:pass@", ":888", "localhost:123"] {
+            let url = try XCTUnwrap(URL(string: "file://\(authority)/tmp/a"))
+            XCTAssertNil(InputSelectionController.fileURL(from: url as NSURL), authority)
+            XCTAssertNil(InputSelectionController.fileURL(from: url.dataRepresentation as NSData), authority)
+        }
         let relative = try XCTUnwrap(URL(string: "file:relative.txt"))
         XCTAssertNil(InputSelectionController.fileURL(from: relative as NSURL))
         XCTAssertNil(InputSelectionController.fileURL(from: "unexpected" as NSString))
@@ -31,7 +33,7 @@ final class InputSelectionControllerTests: XCTestCase {
         XCTAssertTrue(model.canStart)
 
         let provider = NSItemProvider(item: b.dataRepresentation as NSData, typeIdentifier: UTType.fileURL.identifier)
-        XCTAssertTrue(model.loadDroppedInput(provider))
+        XCTAssertTrue(model.loadDroppedInput([provider]))
         // The provider's response cannot reach the main actor until this turn ends.
         XCTAssertFalse(model.canStart)
         model.start()
@@ -56,7 +58,7 @@ final class InputSelectionControllerTests: XCTestCase {
             done(nil, CocoaError(.fileReadNoPermission))
             return nil
         }
-        XCTAssertTrue(model.loadDroppedInput(provider))
+        XCTAssertTrue(model.loadDroppedInput([provider]))
         XCTAssertFalse(model.canStart)
         try await waitUntil { !model.selectingInput }
         XCTAssertNil(model.selectedInput)
@@ -65,6 +67,23 @@ final class InputSelectionControllerTests: XCTestCase {
         XCTAssertFalse(model.canStart)
         model.start()
         XCTAssertFalse(model.busy)
+    }
+
+    @MainActor
+    func testMultiFileDropClearsSelectionAndInvalidatesPendingDrop() async throws {
+        let model = AppModel()
+        model.analyze(URL(fileURLWithPath: #filePath))
+        try await waitUntil { !model.busy }
+        XCTAssertTrue(model.canStart)
+        let item = NSItemProvider()
+        XCTAssertTrue(model.loadDroppedInput([item]))
+        XCTAssertTrue(model.selectingInput)
+        XCTAssertFalse(model.loadDroppedInput([item, NSItemProvider()]))
+        XCTAssertFalse(model.selectingInput)
+        XCTAssertNil(model.selectedInput)
+        XCTAssertNil(model.snapshot)
+        XCTAssertEqual(model.error, L10n.text("Choose a file or folder to compress."))
+        XCTAssertFalse(model.canStart)
     }
 
     @MainActor
