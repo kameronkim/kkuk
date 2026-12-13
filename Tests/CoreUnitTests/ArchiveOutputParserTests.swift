@@ -13,15 +13,16 @@ final class ArchivePathParserTests: XCTestCase {
             parser.consume(stream.prefix(boundary)); parser.consume(stream.dropFirst(boundary))
             XCTAssertEqual(bytes(parser.finish()), Set(paths.map { Data($0.utf8) }), "split=\(boundary)")
         }
-        var parser = ArchivePathParser()
-        for byte in stream { parser.consume(Data([byte])) }
-        XCTAssertEqual(bytes(parser.finish()), Set(paths.map { Data($0.utf8) }))
     }
 
-    func testExplicitCRLFModeRemovesOnlyRecordTerminator() {
-        var parser = ArchivePathParser(lineEnding: .crlf)
-        parser.consume(Data("Path = folder/Icon\r\r\nPath = ordinary\r\n".utf8))
-        XCTAssertEqual(bytes(parser.finish()), Set([Data("folder/Icon\r".utf8), Data("ordinary".utf8)]))
+    func testBytewiseListingPreservesLiteralCarriageReturnsAndUnicodeSeparators() {
+        let paths = ["folder/Icon\r", "Icon", "마지막/Icon\r", "폴더/메모😀.txt", "folder/line\u{2028}separator",
+                     "paragraph\u{2029}name.txt", "next\u{0085}line.txt", "vertical\u{000B}tab.txt", "form\u{000C}feed.txt"]
+        let records = paths.map { "Path = \($0)\nSize = 1\n\n" }.joined()
+        let listing = "Type = 7z\n" + records + "Path = last"
+        var parser = ArchivePathParser()
+        for byte in listing.utf8 { parser.consume(Data([byte])) }
+        XCTAssertEqual(bytes(parser.finish()), Set((paths + ["last"]).map { Data($0.utf8) }))
     }
 
     func testUnterminatedLastRecordAndNonPathRecords() {
@@ -36,5 +37,19 @@ final class ArchivePathParserTests: XCTestCase {
             parser.consume(Data("Path = \(name)\n".utf8))
             XCTAssertEqual(bytes(parser.finish()), [Data(name.utf8)])
         }
+    }
+}
+
+final class CompressionProgressParserTests: XCTestCase {
+    func testProgressParserHandlesSplitTokensAndIgnoresUnrelatedNumbers() {
+        var parser = CompressionProgressParser()
+        XCTAssertNil(parser.consume(Data("7-Zip 26.03 2026\n 5".utf8)))
+        XCTAssertEqual(parser.consume(Data("0%".utf8)), 0.5)
+        XCTAssertNil(parser.consume(Data("\u{0008} 10".utf8)))
+        XCTAssertNil(parser.consume(Data("0".utf8)))
+        XCTAssertEqual(parser.consume(Data("%".utf8)), 1)
+        XCTAssertNil(parser.consume(Data("\n1234".utf8)))
+        XCTAssertNil(parser.consume(Data("% name99%".utf8)))
+        XCTAssertEqual(parser.consume(Data("\r 0%\u{0008} 7%".utf8)), 0.07)
     }
 }

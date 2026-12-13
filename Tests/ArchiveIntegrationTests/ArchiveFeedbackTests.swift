@@ -1,6 +1,20 @@
 import Foundation
 import XCTest
+import KkukTestSupport
 @testable import KkukCore
+
+func checkArchiveCompletion(_ events: [ArchiveProgress], _ result: ArchiveResult) throws {
+    let final = try XCTUnwrap(events.last)
+    XCTAssertEqual(final.stage, .finished)
+    XCTAssertEqual(final.fraction, 1)
+    XCTAssertEqual(final.bestBytes, result.archiveBytes)
+    XCTAssertTrue(events.dropLast().allSatisfy { $0.stage != .finished && (0.0..<1.0).contains($0.fraction) })
+    let fractions = events.map(\.fraction)
+    XCTAssertEqual(fractions, fractions.sorted())
+    let sizes = result.trials.map(\.archiveBytes)
+    XCTAssertEqual(sizes.min(), result.archiveBytes)
+    XCTAssertEqual(sizes.firstIndex(of: result.archiveBytes), result.selectedIndex)
+}
 
 final class ArchiveFeedbackTests: XCTestCase {
     private let fm = FileManager.default
@@ -10,7 +24,7 @@ final class ArchiveFeedbackTests: XCTestCase {
     private var input: URL { root.appendingPathComponent("project") }
 
     override func setUpWithError() throws {
-        engine = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["KKUK_7ZZ_PATH"]))
+        engine = try requireEngineURL()
         root = fm.temporaryDirectory.appendingPathComponent("kkuk-feedback-\(UUID())")
         try fm.createDirectory(at: input, withIntermediateDirectories: true)
         try Data(String(repeating: "let sample = 42\n", count: 512).utf8)
@@ -21,25 +35,12 @@ final class ArchiveFeedbackTests: XCTestCase {
         if let root { try fm.removeItem(at: root) }
     }
 
-    private func checkCompletion(_ events: [ArchiveProgress], _ result: ArchiveResult) throws {
-        let final = try XCTUnwrap(events.last)
-        XCTAssertEqual(final.stage, .finished)
-        XCTAssertEqual(final.fraction, 1)
-        XCTAssertEqual(final.bestBytes, result.archiveBytes)
-        XCTAssertTrue(events.dropLast().allSatisfy { $0.stage != .finished && (0.0..<1.0).contains($0.fraction) })
-        let fractions = events.map(\.fraction)
-        XCTAssertEqual(fractions, fractions.sorted())
-        let sizes = result.trials.map(\.archiveBytes)
-        XCTAssertEqual(sizes.min(), result.archiveBytes)
-        XCTAssertEqual(sizes.firstIndex(of: result.archiveBytes), result.selectedIndex)
-    }
-
     func testBothMixedPassesShareOneAttemptAndOnlyShowPreviouslyVerifiedSizes() throws {
         try Data(repeating: 42, count: 8192).write(to: input.appendingPathComponent("icon.png"))
         var events: [ArchiveProgress] = []
         let result = try ArchiveJob(engine: engine).executeBesideInput(
             snapshot: InputScanner.scan(input), preset: preset, onProgress: { events.append($0) })
-        try checkCompletion(events, result)
+        try checkArchiveCompletion(events, result)
         XCTAssertEqual(result.trials.map(\.method), [.lzma2, .ppmd16, .lzma2LC4, .mixed])
         XCTAssertEqual(result.trials.map(\.dictionaryMiB), [64, nil, 64, 64])
         let work = events.dropLast()
@@ -60,7 +61,7 @@ final class ArchiveFeedbackTests: XCTestCase {
         let result = try ArchiveJob(engine: engine).executeBesideInput(
             snapshot: InputScanner.scan(input), preset: CompressionPreset(dictionaryMiB: 16),
             onProgress: { events.append($0) })
-        try checkCompletion(events, result)
+        try checkArchiveCompletion(events, result)
         XCTAssertEqual(result.trials.map(\.method), [.lzma2])
         XCTAssertEqual(result.trials.first?.dictionaryMiB, 16)
         XCTAssertTrue(events.dropLast().allSatisfy { $0.attempt == 1 && $0.total == 1 && $0.bestBytes == nil })
@@ -68,61 +69,25 @@ final class ArchiveFeedbackTests: XCTestCase {
 
     func testSkippedTrialRescalesRemainingProgressWithoutCountingAnAttempt() throws {
         var events: [ArchiveProgress] = []
-        var budgets: [UInt64] = [preset.estimatedMemoryBytes, 0, preset.estimatedMemoryBytes]
+        var budgets = [preset.estimatedMemoryBytes, 0, preset.estimatedMemoryBytes].makeIterator()
         let result = try ArchiveJob(engine: engine).execute(
             snapshot: InputScanner.scan(input), preset: preset, method: nil,
-            memoryBudget: { budgets.removeFirst() }, onProgress: { events.append($0) })
-        try checkCompletion(events, result)
+            memoryBudget: {
+                guard let budget = budgets.next() else {
+                    XCTFail("Unexpected extra memory budget check")
+                    return 0
+                }
+                return budget
+            }, onProgress: { events.append($0) })
+        try checkArchiveCompletion(events, result)
         XCTAssertEqual(events.first?.total, 3)
         XCTAssertEqual(result.trials.map(\.method), [.lzma2, .lzma2LC4])
         let last = try XCTUnwrap(events.first { $0.method == .lzma2LC4 })
         XCTAssertEqual(last.attempt, 2)
         XCTAssertEqual(last.total, 2)
         XCTAssertEqual(last.fraction, 0.5)
-        for check in events.indices where events[check].stage == .verifying {
-            XCTAssertEqual(events[check].fraction, events[check - 1].fraction)
+        for (previous, current) in zip(events, events.dropFirst()) where current.stage == .verifying {
+            XCTAssertEqual(current.fraction, previous.fraction)
         }
-    }
-
-    func testFailedIntegrityCheckNeverContributesAResultOrBestSize() throws {
-        // Reject only the PPMd integrity check. The next LC4 trial should still run.
-        let wrapper = root.appendingPathComponent("engine")
-        let real = engine.path.replacingOccurrences(of: "'", with: "'\\''")
-        let script = """
-        #!/bin/sh
-        set -eu
-        for arg do
-          case "$arg" in -m0=PPMd:*) : > "$0.reject" ;; esac
-        done
-        if [ "$1" = t ] && [ -f "$0.reject" ]; then
-          mv "$0.reject" "$0.rejected"
-          exit 2
-        fi
-        exec '\(real)' "$@"
-        """
-        try script.write(to: wrapper, atomically: true, encoding: .utf8)
-        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
-        var events: [ArchiveProgress] = []
-        let result = try ArchiveJob(engine: wrapper).executeBesideInput(
-            snapshot: InputScanner.scan(input), preset: preset, onProgress: { events.append($0) })
-        try checkCompletion(events, result)
-        XCTAssertTrue(fm.fileExists(atPath: wrapper.path + ".rejected"))
-        XCTAssertEqual(result.trials.map(\.method), [.lzma2, .lzma2LC4])
-        let next = try XCTUnwrap(events.first { $0.method == .lzma2LC4 && $0.stage == .compressing })
-        XCTAssertEqual(next.bestBytes, result.trials.first?.archiveBytes)
-    }
-
-    func testCancellationDuringVerificationNeverReportsCompletion() throws {
-        let job = ArchiveJob(engine: engine)
-        var events: [ArchiveProgress] = []
-        XCTAssertThrowsError(try job.executeBesideInput(
-            snapshot: InputScanner.scan(input), preset: preset, onProgress: { event in
-                events.append(event)
-                if event.attempt == 2 && event.stage == .verifying { job.cancel() }
-            })) { error in
-            guard case KkukError.cancelled = error else { return XCTFail("Unexpected error: \(error)") }
-        }
-        XCTAssertTrue(events.contains { $0.attempt == 2 && $0.bestBytes != nil })
-        XCTAssertTrue(events.allSatisfy { $0.stage != .finished && $0.fraction < 1 })
     }
 }

@@ -29,10 +29,6 @@ struct CompressionProgressParser {
 // Decode only complete LF-delimited records so UTF-8 names survive split pipe reads.
 // Non-path records are discarded as soon as their prefix is known.
 struct ArchivePathParser {
-    enum LineEnding { case lf, crlf }
-    private let lineEnding: LineEnding
-    init(lineEnding: LineEnding = .lf) { self.lineEnding = lineEnding }
-
     private var pending = Data()
     private var discarding = false
     private var paths: Set<String> = []
@@ -55,7 +51,6 @@ struct ArchivePathParser {
     private mutating func finishLine() {
         if !discarding, pending.starts(with: prefix) {
             // The bundled macOS engine emits LF; a trailing CR can belong to Icon\r.
-            if lineEnding == .crlf && pending.last == 13 { pending.removeLast() }
             let path = String(decoding: pending.dropFirst(prefix.count), as: UTF8.self)
             if !paths.insert(path).inserted { hasDuplicates = true }
         }
