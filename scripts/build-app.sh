@@ -11,6 +11,10 @@ if [ -z "$engine" ] || [ ! -x "$engine" ]; then
     echo '7zz 26.03을 설치하거나 KKUK_7ZZ_PATH를 지정해 주세요.' >&2
     exit 1
 fi
+if ! xcrun lipo "$engine" -verify_arch arm64; then
+    echo "arm64를 지원하는 7zz 실행 파일을 지정해 주세요: $engine" >&2
+    exit 1
+fi
 version="$("$engine" i)"
 if [[ "$version" != *'7-Zip (z) 26.03'* ]]; then
     echo '이 버전은 7zz 26.03으로 검증합니다. 엔진 버전을 확인해 주세요.' >&2
@@ -24,10 +28,10 @@ output="$(mktemp -d "$root/dist/build.XXXXXXXX")"
 app="$output/Kkuk.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources/Licenses"
 mkdir -p "$app/Contents/Frameworks"
-ditto "$binary_dir/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+ditto --arch arm64 "$binary_dir/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 cp "$root/.build/artifacts/sparkle/Sparkle/LICENSE" "$app/Contents/Resources/Licenses/Sparkle.txt"
 cp "$binary_dir/Kkuk" "$app/Contents/MacOS/Kkuk"
-cp "$engine" "$app/Contents/Helpers/7zz"
+ditto --arch arm64 "$engine" "$app/Contents/Helpers/7zz"
 chmod 755 "$app/Contents/MacOS/Kkuk" "$app/Contents/Helpers/7zz"
 cp "$root/Kkuk/Resources/Licenses/7zip-LICENSE.txt" "$root/Kkuk/Resources/Licenses/7zip-COPYING.txt" "$root/Kkuk/Resources/Licenses/NOTICE.md" "$app/Contents/Resources/Licenses/"
 cp -R "$root/Kkuk/Resources/en.lproj" "$root/Kkuk/Resources/ko.lproj" "$app/Contents/Resources/"
@@ -47,5 +51,5 @@ xcrun actool "$root/Kkuk/Resources/Assets.xcassets" --compile "$app/Contents/Res
 /usr/libexec/PlistBuddy -c "Merge $root/.build/icon-info.plist" "$app/Contents/Info.plist"
 codesign --force --sign - "$app/Contents/Helpers/7zz"
 codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
+"$root/scripts/verify-app.sh" "$app" >&2
 echo "$app"

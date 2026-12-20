@@ -34,7 +34,6 @@ if [[ "$(plutil -extract SUPublicEDKey raw "$plist")" != "$key" ]]; then
   exit 1
 fi
 
-scripts/verify-app.sh "$app"
 archive="Kkuk-v${version}-macOS-arm64.zip"
 release="https://github.com/kameronkim/kkuk/releases"
 staging="$(mktemp -d dist/.update.XXXXXX)"

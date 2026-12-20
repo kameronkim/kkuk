@@ -69,10 +69,25 @@ PY
 if [[ "$1" == --localizations ]]; then exit 0; fi
 
 app="$1/Contents"
-for binary in MacOS/Kkuk Helpers/7zz Frameworks/Sparkle.framework/Sparkle; do
+sparkle=Frameworks/Sparkle.framework
+binaries=(
+    MacOS/Kkuk
+    Helpers/7zz
+    "$sparkle/Sparkle"
+    "$sparkle/Autoupdate"
+    "$sparkle/Updater.app/Contents/MacOS/Updater"
+    "$sparkle/XPCServices/Installer.xpc/Contents/MacOS/Installer"
+    "$sparkle/XPCServices/Downloader.xpc/Contents/MacOS/Downloader"
+)
+for binary in "${binaries[@]}"; do
     [[ -x "$app/$binary" ]] || { echo "Missing executable: $binary" >&2; exit 1; }
-    xcrun lipo "$app/$binary" -verify_arch arm64
+    archs="$(xcrun lipo -archs "$app/$binary")"
+    if [[ "$archs" != arm64 ]]; then
+        echo "Expected arm64 only for $binary, found $archs" >&2
+        exit 1
+    fi
 done
+
 for locale in en ko; do
     for file in "$source_dir/$locale.lproj/"*.strings; do
         cmp "$file" "$app/Resources/$locale.lproj/$(basename "$file")"
