@@ -58,8 +58,10 @@ jobs:
           trap 'hdiutil detach "$volume" && rmdir "$volume"' EXIT
           mkdir -m 700 "$volume/qa"
           KKUK_QA_VOLUME="$volume/qa" swift test --force-resolved-versions
-      - name: Build and verify the release bundle and localizations
+      - name: Build and verify the arm64 release bundle and ZIP
         run: |
           app="$(scripts/build-app.sh)"
-          scripts/verify-app.sh "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Kkuk.zip"
+          ditto -x -k "$RUNNER_TEMP/Kkuk.zip" "$RUNNER_TEMP/unpacked"
+          scripts/verify-app.sh "$RUNNER_TEMP/unpacked/Kkuk.app"
           git diff --exit-code -- Package.resolved
