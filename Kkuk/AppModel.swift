@@ -93,7 +93,6 @@ final class AppModel: ObservableObject {
     var onFinderTaskStarted: (() -> Void)?
     var onTaskFinished: (() -> Void)?
     var onArchiveSucceeded: (() -> Void)?
-    let completionSound = CompletionSoundPlayer()
 
     init(engine: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/7zz"),
          memoryBudget: @escaping @Sendable () -> UInt64 = { MemoryBudget.current() }) {
@@ -275,7 +274,6 @@ final class AppModel: ObservableObject {
     }
     private func finishCompletedWork() {
         guard canFinishSession else { return }
-        completionSound.play()
         onArchiveSucceeded?()
     }
     var canCancelCurrentTask: Bool { acceptsNewInput && busy && !isCancelling }
