@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = AppModel()
+    private let completionSound = CompletionSoundPlayer()
     private lazy var appUpdater = AppUpdater(model: model)
     private var window: NSWindow?
     private var progressWindow: NSWindow?
@@ -57,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeFirstResponder(nil)
     }
     func showMainWindow() {
-        model.onArchiveSucceeded = nil
+        model.onArchiveSucceeded = { [weak self] in self?.completionSound.play() }
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 400),
                                   styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
@@ -169,9 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     private func finishSuccessfulService() {
+        completionSound.play()
         guard model.canFinishSession, terminationState == .idle else { return }
         // Keep accepting Finder requests during playback. A new scan clears the old result.
-        model.completionSound.whenFinished { [weak self] in
+        completionSound.whenFinished { [weak self] in
             guard let self, self.terminationState == .idle, self.model.canFinishSession,
                   !self.model.selectingInput else { return }
             // Finder hides the main window, including any update sheet awaiting a response.
