@@ -45,7 +45,7 @@ final class ArchivePathIntegrationTests: XCTestCase {
         let text = """
         #!/bin/sh
         set -eu
-        if [ "$1" = a ] && [ "$3" = "-m0=lzma2" ]; then
+        if [ "$1" = a ]; then
           printf '%s\\0' "$@" > \(quote(capture.appendingPathComponent("argv").path))
           for arg in "$@"; do
             case "$arg" in
@@ -85,16 +85,15 @@ final class ArchivePathIntegrationTests: XCTestCase {
             else { payloads[entry.path] = try Data(contentsOf: source.appendingPathComponent(entry.path)) }
         }
         let preset = CompressionPreset.select(inputBytes: snapshot.totalBytes, memoryBudgetBytes: budget)
-        var attempts = 0
-        let result = try ArchiveJob(engine: wrapper()).executeBesideInput(
-            snapshot: snapshot, preset: preset, onProgress: { attempts = $0.attempt })
+        let result = try ArchiveJob(engine: wrapper()).executeBesideInput(snapshot: snapshot, preset: preset)
         if preset.dictionaryMiB < 64 {
-            XCTAssertEqual(attempts, 1)
-            XCTAssertEqual(result.trials.map(\.method), [.lzma2])
+            XCTAssertEqual(result.method, .lzma2)
+            XCTAssertEqual(result.dictionaryMiB, preset.dictionaryMiB)
         }
         let argvData = try Data(contentsOf: capture.appendingPathComponent("argv"))
         let args = argvData.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
-        XCTAssertEqual(args.filter { $0.hasPrefix("-md=") }, ["-md=\(preset.dictionaryMiB)m"])
+        let dictionary = result.dictionaryMiB.map { ["-md=\($0)m"] } ?? []
+        XCTAssertEqual(args.filter { $0.hasPrefix("-md=") }, dictionary)
         XCTAssertTrue(args.contains("-spd")); XCTAssertTrue(args.contains("-snl"))
         // Read the selected roots from disk independently of the scanner's relative paths.
         let selectedNames = Set(selections.map(\.lastPathComponent))

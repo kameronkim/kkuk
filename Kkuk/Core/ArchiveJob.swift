@@ -6,41 +6,53 @@ public final class ArchiveJob: Sendable {
     public let engine: URL
     public init(engine: URL) { self.engine = engine }
     public func cancel() { runner.cancel() }
+
     public func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
                                    progress: (ArchiveStage, Double?) -> Void = { _, _ in }) throws -> ArchiveResult {
-        try executeBesideInput(snapshot: snapshot, preset: preset, method: nil, progress: progress)
+        try executeBesideInput(snapshot: snapshot, preset: preset, onProgress: { event in
+            let value = event.stage == .compressing || event.stage == .finished ? event.fraction : nil
+            progress(event.stage, value)
+        })
     }
 
     public func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
+                                   memoryBudget: () -> UInt64 = MemoryBudget.current,
                                    onProgress: (ArchiveProgress) -> Void) throws -> ArchiveResult {
-        try execute(snapshot: snapshot, preset: preset, method: nil, onProgress: onProgress)
+        try execute(snapshot: snapshot, preset: preset, method: nil, memoryBudget: memoryBudget, onProgress: onProgress)
     }
 
-    // Benchmark trials use a fixed method and time exactly one archive.
-    func executeBesideInput(snapshot: InputSnapshot, preset: CompressionPreset,
-                            method: CompressionMethod?, progress: (ArchiveStage, Double?) -> Void = { _, _ in },
-                            onRescanStart: () -> Void = {}, onRescanEnd: () -> Void = {}) throws -> ArchiveResult {
-        try execute(snapshot: snapshot, preset: preset, method: method, onProgress: { event in
-            // Preserve the original stage callback used by the benchmark and existing clients.
-            let value = event.stage == .compressing || event.stage == .finished ? event.fraction : nil
-            progress(event.stage, value)
-        }, onRescanStart: onRescanStart, onRescanEnd: onRescanEnd)
-    }
+    enum Step { case compression, rescan }
 
+    // Only the benchmark supplies a fixed method. Every job creates one archive.
     func execute(snapshot: InputSnapshot, preset: CompressionPreset, method: CompressionMethod?,
                  memoryBudget: () -> UInt64 = MemoryBudget.current,
                  onProgress: (ArchiveProgress) -> Void,
-                 onRescanStart: () -> Void = {}, onRescanEnd: () -> Void = {}) throws -> ArchiveResult {
+                 onStep: (Step?) -> Void = { _ in }) throws -> ArchiveResult {
+        try runner.checkCancellation()
         let parent = try PinnedDestinationDirectory(snapshot.input.deletingLastPathComponent())
         let nameLimit = try ArchiveFileAccess.nameLimit(directoryDescriptor: parent.descriptor)
         var destination = ArchiveDestination(snapshot: snapshot, nameLimit: nameLimit)
         var finalURL = try destination.next()
         guard FileManager.default.isExecutableFile(atPath: engine.path) else { throw KkukError.engineUnavailable }
-        let primary = CompressionTrial(method: method ?? .lzma2, preset: preset)
-        let budget = memoryBudget()
-        guard primary.requiredBudget <= budget else {
-            throw KkukError.insufficientMemory
+
+        let plan: CompressionPlan
+        let budget: UInt64
+        if let method {
+            plan = CompressionPlan(method: method, preset: preset)
+            budget = memoryBudget()
+        } else {
+            let profile = preset.dictionaryMiB < 64
+                ? CompressionInputProfile(method: .lzma2)
+                : try CompressionInputProfile.analyze(snapshot, in: parent, checkCancellation: runner.checkCancellation)
+            try runner.checkCancellation()
+            budget = memoryBudget()
+            plan = CompressionPlan.select(profile: profile, preset: preset, inputBytes: snapshot.totalBytes,
+                                          budget: budget) { extra in
+                Self.hasSpace(in: parent.descriptor, for: snapshot.totalBytes, plus: extra)
+            }
         }
+        guard plan.requiredBudget <= budget else { throw KkukError.insufficientMemory }
+
         let temporaryName = ".kkuk-\(UUID().uuidString)"
         let temporary = parent.url.appendingPathComponent(temporaryName, isDirectory: true)
         guard mkdirat(parent.descriptor, temporaryName, 0o700) == 0 else {
@@ -56,134 +68,75 @@ public final class ArchiveJob: Sendable {
         try ArchiveFileAccess.restrictAccess(descriptor: temporaryDescriptor, directory: true)
         try parent.verify()
         let selection = try ArchiveSelection(snapshot: snapshot, temporary: temporary, descriptor: temporaryDescriptor)
-        let alternatives = method == nil
-            ? try CompressionTrial.alternatives(for: snapshot, in: parent, preset: preset, memoryBudgetBytes: budget,
-                                                checkCancellation: runner.checkCancellation) : []
-        var count = 1 + alternatives.count
-        var attempt = 0
-        var trials: [ArchiveTrialResult] = []
-        var selectedIndex = 0
-        let expectedPaths = snapshot.archivePaths
+        let archive = temporary.appendingPathComponent("result.7z")
 
-        func checkSource() throws {
+        var fraction = 0.0
+        func report(_ stage: ArchiveStage) {
+            onProgress(ArchiveProgress(stage: stage, fraction: fraction))
+        }
+        func encode(updating: Bool, start: Double, end: Double) throws {
             try runner.checkCancellation()
             try parent.verify()
-            onRescanStart()
-            let current = try InputScanner.scanInputs(snapshot.inputs) { try self.runner.checkCancellation() }
-            onRescanEnd()
-            guard current.entries == snapshot.entries else { throw KkukError.sourceChanged }
-        }
-
-        func trial(_ settings: CompressionTrial, name: String) throws -> ArchiveCandidate {
-            attempt += 1
-            let bestBytes = trials.isEmpty ? nil : trials[selectedIndex].archiveBytes
-            var fraction = Double(attempt - 1) / Double(count)
-            func report(_ stage: ArchiveStage) {
-                onProgress(ArchiveProgress(stage: stage, fraction: fraction, attempt: attempt, total: count,
-                                           method: settings.archiveMethod, dictionaryMiB: settings.dictionaryMiB,
-                                           bestBytes: bestBytes))
-            }
-            let archive = temporary.appendingPathComponent(name)
-            let passes = settings.deferredFiles == nil ? 1.0 : 2.0
-            func add(updating partial: ArchiveCandidate? = nil) throws -> ArchiveCandidate {
-                let start = partial == nil ? 0.0 : 1.0
-                return try compress(settings, archive: archive, selection: selection, parent: parent, updating: partial) {
-                    // Hold the last fraction through verification. Only publication reaches 100%.
-                    fraction = min(0.99, (Double(attempt - 1) + (start + $0) / passes) / Double(count))
+            let arguments = try selection.arguments(for: plan, archive: archive, updating: updating)
+            var parser = CompressionProgressParser()
+            onStep(.compression)
+            defer { onStep(nil) }
+            try runner.run(executable: engine, arguments: arguments, directory: parent.url) { chunk in
+                // Only the exclusive rename below completes the job.
+                if let progress = parser.consume(chunk) {
+                    let value = min(0.99, start + progress * (end - start))
+                    guard value > fraction else { return }
+                    fraction = value
                     report(.compressing)
                 }
             }
-            let candidate: ArchiveCandidate
-            if let deferred = settings.deferredFiles {
-                let partial = try add()
-                try checkSource()
-                // 7zz rewrites the partial archive to a separate file on update.
-                guard settings.requiredBudget <= memoryBudget() else { throw KkukError.insufficientMemory }
-                guard partial.hasSpaceForTrial(in: temporaryDescriptor, adding: deferred.bytes) else {
-                    throw CocoaError(.fileWriteOutOfSpace)
-                }
-                candidate = try add(updating: partial)
-            } else {
-                candidate = try add()
-            }
-            try verify(candidate, archive: archive, directory: temporaryDescriptor,
-                       parent: parent, expectedPaths: expectedPaths, progress: report)
-            return candidate
         }
 
-        // A failed baseline is a failed job. Only a verified, strictly smaller
-        // optional trial may replace it. Never update the current best in place.
-        var best = try trial(primary, name: "result.7z")
-        try checkSource()
-        trials.append(primary.result(bytes: best.size))
-        for (index, alternative) in alternatives.enumerated() {
+        report(.compressing)
+        if let group = plan.binaryGroup {
+            let boundary = 1 - Double(group.bytes) / Double(snapshot.totalBytes)
+            try encode(updating: false, start: 0, end: boundary)
             try runner.checkCancellation()
-            guard best.hasSpaceForTrial(in: temporaryDescriptor) else { break }
-            guard alternative.requiredBudget <= memoryBudget() else {
-                count -= 1
-                continue
+            // 7-Zip writes a replacement while the first archive still exists.
+            let partial = try ArchiveCandidate(directory: temporaryDescriptor, name: archive.lastPathComponent)
+            guard Self.hasSpace(in: temporaryDescriptor, for: group.bytes, plus: partial.size) else {
+                throw CocoaError(.fileWriteOutOfSpace)
             }
-            let name = "candidate-\(index).7z"
-            var discard = name
-            do {
-                let candidate = try trial(alternative, name: name)
-                trials.append(alternative.result(bytes: candidate.size))
-                if candidate.size < best.size {
-                    selectedIndex = trials.count - 1
-                    discard = best.name
-                    best = candidate
-                }
-            } catch KkukError.engineFailed, KkukError.archiveContentsMismatch,
-                    KkukError.insufficientMemory, CocoaError.fileWriteOutOfSpace {
-                // Discard an incomplete optional archive. Cancellation, source
-                // changes and unsafe destination errors still abort the job.
-            } catch let error as NSError where error.domain == NSPOSIXErrorDomain &&
-                (error.code == Int(ENOSPC) || error.code == Int(EDQUOT)) {
-                // Creating a pass-specific path list can fail before 7zz starts.
-            }
-            if unlinkat(temporaryDescriptor, discard, 0) != 0 && errno != ENOENT {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
-            try checkSource()
+            try encode(updating: true, start: boundary, end: 1)
+        } else {
+            try encode(updating: false, start: 0, end: 1)
         }
+
+        let candidate = try ArchiveCandidate(directory: temporaryDescriptor, name: archive.lastPathComponent)
+        try verify(candidate, archive: archive, directory: temporaryDescriptor,
+                   parent: parent, expectedPaths: snapshot.archivePaths, progress: report)
+        try runner.checkCancellation()
+        try parent.verify()
+        onStep(.rescan)
+        let current = try InputScanner.scanInputs(snapshot.inputs) { try self.runner.checkCancellation() }
+        onStep(nil)
+        guard current.entries == snapshot.entries else { throw KkukError.sourceChanged }
 
         while true {
             try runner.checkCancellation()
             // Exclusive rename commits atomically without overwriting even a dangling symlink.
             try parent.verify()
-            try best.verifyUnchanged(in: temporaryDescriptor)
-            if renameatx_np(temporaryDescriptor, best.name, parent.descriptor, finalURL.lastPathComponent, UInt32(RENAME_EXCL)) == 0 { break }
+            try candidate.verifyUnchanged(in: temporaryDescriptor)
+            if renameatx_np(temporaryDescriptor, candidate.name, parent.descriptor, finalURL.lastPathComponent, UInt32(RENAME_EXCL)) == 0 { break }
             let code = errno
             guard code == EEXIST else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
             }
             finalURL = try destination.next()
         }
-        let result = ArchiveResult(url: finalURL, originalBytes: snapshot.totalBytes,
-                                   trials: trials, selectedIndex: selectedIndex)
-        onProgress(ArchiveProgress(stage: .finished, fraction: 1, attempt: attempt, total: attempt,
-                                   method: result.selected.method, dictionaryMiB: result.selected.dictionaryMiB,
-                                   bestBytes: result.archiveBytes))
-        return result
+        onProgress(ArchiveProgress(stage: .finished, fraction: 1))
+        return ArchiveResult(url: finalURL, originalBytes: snapshot.totalBytes, archiveBytes: candidate.size, plan: plan)
     }
 
-    private func compress(_ trial: CompressionTrial, archive: URL, selection: ArchiveSelection,
-                          parent: PinnedDestinationDirectory, updating partial: ArchiveCandidate?,
-                          progress: (Double) -> Void) throws -> ArchiveCandidate {
-        try runner.checkCancellation()
-        let args = try selection.arguments(for: trial, archive: archive, updating: partial != nil)
-        progress(0)
-        try parent.verify()
-        try partial?.verifyUnchanged(in: selection.descriptor)
-        var parser = CompressionProgressParser()
-        var last = 0.0
-        try runner.run(executable: engine, arguments: args, directory: parent.url) { chunk in
-            if let value = parser.consume(chunk), value > last {
-                last = value
-                progress(value)
-            }
-        }
-        return try ArchiveCandidate(directory: selection.descriptor, name: archive.lastPathComponent)
+    private static func hasSpace(in directory: Int32, for bytes: UInt64, plus extra: UInt64) -> Bool {
+        var volume = statfs()
+        guard fstatfs(directory, &volume) == 0, volume.f_bsize > 0, bytes <= .max - extra else { return false }
+        return volume.f_bavail > (bytes + extra) / UInt64(volume.f_bsize)
     }
 
     private func verify(_ candidate: ArchiveCandidate, archive: URL, directory: Int32,
@@ -196,7 +149,7 @@ public final class ArchiveJob: Sendable {
         try parent.verify()
         var pathParser = ArchivePathParser()
         try runner.run(executable: engine, arguments: ["l", "-slt", "-ba", "-spd", "-sccUTF-8", "--", archive.path],
-                           output: { pathParser.consume($0) })
+                       output: { pathParser.consume($0) })
         let actualPaths = pathParser.finish()
         guard !pathParser.hasDuplicates, actualPaths == expectedPaths else {
             let missing = Array(expectedPaths.subtracting(actualPaths).sorted().prefix(3))

@@ -92,12 +92,12 @@ enum TaskPresentation {
         return "\(before) → \(after)"
     }
 
-    static func change(from original: UInt64, to archive: UInt64, exact: Bool = false) -> String {
+    static func change(from original: UInt64, to archive: UInt64) -> String {
         if original == 0 { return L10n.text("Empty input") }
         if original == archive { return L10n.text("Unchanged size") }
         if archive > original { return L10n.format("%@ larger", bytes(archive - original)) }
         let saved = original - archive
-        let amount = L10n.format("%@ saved", exact ? exactBytes(saved) : bytes(saved))
+        let amount = L10n.format("%@ saved", bytes(saved))
         // Decide whether to show a percentage at the same precision used for display.
         let tenths = (Double(saved) / Double(original) * 1_000).rounded(.toNearestOrEven)
         guard tenths > 0, tenths < 1_000 else { return amount }
@@ -105,14 +105,11 @@ enum TaskPresentation {
     }
 
     static func status(for event: ArchiveProgress) -> String {
-        let label: String
         switch event.stage {
-        case .compressing:
-            label = L10n.text(event.total > 1 ? "Comparing methods" : "Compressing")
-        case .verifying: label = L10n.text("Verifying archive")
-        case .checkingContents: label = L10n.text("Checking archive contents")
+        case .compressing: return L10n.text("Compressing")
+        case .verifying: return L10n.text("Verifying archive")
+        case .checkingContents: return L10n.text("Checking archive contents")
         case .finished: return L10n.text("Compression and verification complete")
         }
-        return event.total > 1 ? "\(label) · \(event.attempt)/\(event.total)" : label
     }
 }

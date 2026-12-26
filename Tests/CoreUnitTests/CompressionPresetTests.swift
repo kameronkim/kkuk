@@ -4,20 +4,20 @@ import XCTest
 final class CompressionPresetTests: XCTestCase {
     private let mib: UInt64 = 1_048_576
 
-    func testLargerTrialRequiresLongerInputAndEnoughMemoryForTheNextStep() {
+    func testLargerDictionaryRequiresLongerInputAndEnoughMemoryForTheNextStep() {
         for size in [64, 128, 256, 512] {
             let preset = CompressionPreset(dictionaryMiB: size)
             let next = CompressionPreset(dictionaryMiB: size * 2)
             let window = UInt64(size) * mib
             let budget = next.estimatedMemoryBytes
-            XCTAssertNil(preset.largerTrial(inputBytes: window, memoryBudgetBytes: .max))
-            XCTAssertNil(preset.largerTrial(inputBytes: .max, memoryBudgetBytes: budget - 1))
-            XCTAssertEqual(preset.largerTrial(inputBytes: window + 1, memoryBudgetBytes: budget), next)
-            XCTAssertEqual(preset.largerTrial(inputBytes: .max, memoryBudgetBytes: .max), next)
+            XCTAssertNil(preset.largerDictionary(inputBytes: window, memoryBudgetBytes: .max))
+            XCTAssertNil(preset.largerDictionary(inputBytes: .max, memoryBudgetBytes: budget - 1))
+            XCTAssertEqual(preset.largerDictionary(inputBytes: window + 1, memoryBudgetBytes: budget), next)
+            XCTAssertEqual(preset.largerDictionary(inputBytes: .max, memoryBudgetBytes: .max), next)
         }
         for size in [16, 32, 1024] {
             let preset = CompressionPreset(dictionaryMiB: size)
-            XCTAssertNil(preset.largerTrial(inputBytes: .max, memoryBudgetBytes: .max))
+            XCTAssertNil(preset.largerDictionary(inputBytes: .max, memoryBudgetBytes: .max))
         }
     }
 
