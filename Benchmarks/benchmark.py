@@ -5,7 +5,7 @@ macOS run: compiles the unchanged Kkuk/Core sources with BenchmarkWorker.swift.
 ArchiveJob performs compression, 7zz t, exact path comparison and source rescan.
 After timing, extract each archive and compare paths, file hashes and link targets.
 Inputs are staged once, never written to in place. Allow space for the restored copy.
-Every accepted byte is archived; there is no input sampling or extrapolation.
+Each run archives the full input. Reported sizes are never extrapolated.
 
 Fixtures and Python unit tests can run without macOS/7-Zip. Actual measurements
 require macOS, Xcode command-line tools and the engine used by the app.
@@ -22,13 +22,20 @@ results.csv: archive_ratio = archive_bytes/input_bytes; reduction_percent = (1-r
 comparison.csv: saved_bytes = baseline_bytes - archive_bytes for each repeat.
 saved_percent uses baseline_bytes as denominator. Negative savings mean growth.
 The baseline (is_current_preset) is LZMA2 at the automatic dictionary size.
-The worker pins one method, bypassing any automatic multi-method selection.
-Only lzma2 sweeps --dictionaries. lzma2-lc4 uses the baseline dictionary and
-ppmd16 uses order 16 with 64 MiB of model memory. Each runs once per repeat.
+By default each dataset uses the app policy once. Use --repeats for repeated measurements.
+Adding a fixed method includes an LZMA2 baseline for offline comparisons.
+The selected method, dictionary or model size and add command count are recorded for each run.
+add_seconds sums all add calls for one archive, including process launches.
+Auto runs with a different starting dictionary are excluded from savings and winner comparisons.
+By default 7zz runs directly. --measure-memory adds a wrapper for compression
+time, peak memory and argument hashes. Compare timings only within the same mode.
+Passing --dictionaries without --methods requests a fixed LZMA2 sweep.
+Other LZMA2 variants, including delta-1 through delta-32, use the baseline dictionary.
+PPMd requests a model limit (64 MiB, or 256 MiB for ppmd10-256).
 Missing baselines, errors and incomplete runs suppress winner selection.
-Over-budget candidates are skipped. Ties prefer the baseline.
-Missing measurements stay empty, not zero. estimated_memory_bytes is the app's
-planning estimate, NOT measured usage. peak_rss_bytes measures ONLY the 7zz
+Over-budget fixed methods are skipped. Ties prefer the baseline.
+Missing measurements stay empty. estimated_memory_bytes is the selected method's
+conservative memory budget. peak_rss_bytes measures ONLY the 7zz
 compression process via macOS /usr/bin/time -l (bytes); no sampling of memory.
 elapsed_seconds includes compression + verification + rescan in ArchiveJob.
 total_seconds starts before the initial scan and ends after archive publication.
@@ -38,7 +45,6 @@ excluded from the success count. compression_seconds is time's wall time for the
 Staging, hashing and compilation are outside elapsed_seconds. The input file
 cache is uncontrolled/warmed by staging and hashing. Runs are serial and their
 order is seeded/shuffled; repeat and compare individual rows, not assumed wins.
-Candidates over the live production memory budget are skipped, never reduced.
 """
 import argparse
 from collections import defaultdict
@@ -62,10 +68,12 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = (16, 32, 64, 128, 256, 512, 1024)
-METHODS = ("lzma2", "lzma2-lc4", "ppmd16")
+PPMD = {"ppmd6": 64, "ppmd10": 64, "ppmd10-256": 256, "ppmd16": 64}
+DELTA = tuple(f"delta-{distance}" for distance in range(1, 33))
+METHODS = ("lzma2", "lzma2-lc4", "lzma2-text", "lzma2-4byte", "lzma2-font", *DELTA, *PPMD, "auto")
 TIMINGS = ["scan_seconds", "verify_seconds", "listing_seconds", "rescan_seconds",
-           "elapsed_seconds", "total_seconds"]
-REQUIRED = TIMINGS + ["compression_seconds", "peak_rss_bytes", "peak_footprint_bytes", "options_sha256"]
+           "add_seconds", "elapsed_seconds", "total_seconds"]
+WRAPPED_METRICS = ["compression_seconds", "peak_rss_bytes", "peak_footprint_bytes", "options_sha256"]
 IDENTITY = ["dataset", "category", "repeat", "order", "method", "dictionary_mib", "ppmd_memory_mib",
             "is_current_preset"]
 FIELDS = [*IDENTITY,
@@ -73,12 +81,15 @@ FIELDS = [*IDENTITY,
           "selection_memory_budget_bytes", "run_memory_budget_bytes", "estimated_memory_bytes",
           "status", "archive_bytes", "archive_sha256", "archive_ratio", "reduction_percent", *TIMINGS,
           "compression_seconds", "peak_rss_bytes", "peak_footprint_bytes", "memory_method",
+          "compression_runs", "selected_method", "selected_dictionary_mib", "selected_model_mib", "selected_order",
           "verification", "options_sha256", "error"]
-COMPARISON_FIELDS = [*IDENTITY, "status", "archive_bytes", "archive_sha256", "baseline_bytes",
+COMPARISON_FIELDS = [*IDENTITY, "status", "comparison_exclusion", "archive_bytes", "archive_sha256", "baseline_bytes",
                      "saved_bytes", "saved_percent", "smallest_verified"]
 
 
 def method_choices(methods, dictionaries, current):
+    if set(methods) == {"auto"}:
+        return [("auto", current)]
     sizes = {current}
     if "lzma2" in methods:
         sizes.update(dictionaries)
@@ -94,15 +105,23 @@ def comparison_rows(rows, expected_count):
     for group in groups.values():
         valid = [row for row in group if row["status"] == "ok"]
         baseline = next((row for row in valid if row["is_current_preset"]), None)
+
+        def changed_preset(row):
+            return (baseline is not None and row["method"] == "auto" and row["status"] == "ok"
+                    and row["dictionary_mib"] != baseline["dictionary_mib"])
+
         complete = len(group) == expected_count and all(
             row["status"] in ("ok", "skipped_insufficient_memory") for row in group)
         winner = None
         if baseline and complete:
-            winner = min(valid, key=lambda row: (row["archive_bytes"], not row["is_current_preset"],
-                                                  row["method"], row["dictionary_mib"] or 0))
+            winner = min((row for row in valid if not changed_preset(row)),
+                         key=lambda row: (row["archive_bytes"], not row["is_current_preset"],
+                                          row["method"], row["dictionary_mib"] or 0))
         for row in group:
             result = {field: row.get(field) for field in COMPARISON_FIELDS}
-            if baseline and row["status"] == "ok":
+            if changed_preset(row):
+                result["comparison_exclusion"] = "different_starting_dictionary"
+            elif baseline and row["status"] == "ok":
                 size = baseline["archive_bytes"]
                 saved = size - row["archive_bytes"]
                 result.update(baseline_bytes=size, saved_bytes=saved,
@@ -170,19 +189,24 @@ def verify_restoration(engine, archive, expected, run, timeout):
         remove_stage(restored)
 
 
-def time_metrics(path):
+def time_metrics(path, runs=1):
     if not path.exists():
         return {}
     text = path.read_text(encoding="utf-8", errors="replace")
+    # time -la appends one report per 7zz add. A partial report cannot establish a peak.
+    reports = re.split(r"(?m)(?=^[ \t]*[0-9.]+[ \t]+real\b)", text)[1:]
+    if not reports or len(reports) != runs:
+        return {}
     values = {}
     for field, expression, conversion in [
         ("compression_seconds", r"^\s*([0-9.]+)\s+real\b", float),
         ("peak_rss_bytes", r"^\s*(\d+)\s+maximum resident set size\s*$", int),
         ("peak_footprint_bytes", r"^\s*(\d+)\s+peak memory footprint\s*$", int),
     ]:
-        match = re.search(expression, text, re.MULTILINE)
-        if match:
-            values[field] = conversion(match.group(1))
+        matches = [re.findall(expression, report, re.MULTILINE) for report in reports]
+        if all(len(match) == 1 for match in matches):
+            aggregate = sum if field == "compression_seconds" else max
+            values[field] = aggregate(conversion(match[0]) for match in matches)
     return values
 
 
@@ -254,9 +278,40 @@ def remove_stage(stage):
     shutil.rmtree(stage)
 
 
-def record_measurements(row, result):
+def record_selection(row, result):
+    selected = result.get("selected_method")
+    size = result.get("archive_bytes")
+    if type(size) is not int or size <= 0:
+        raise ValueError("Invalid archive size")
+    runs = result.get("compression_runs")
+    mixed = selected == "mixed"
+    if type(runs) is not int or runs != (2 if mixed else 1):
+        raise ValueError("Unexpected number of compression commands")
+    if selected not in (*METHODS, "mixed") or selected == "auto" or row["method"] not in ("auto", selected):
+        raise ValueError("Unexpected compression method")
+    dictionary = result.get("selected_dictionary_mib")
+    model = result.get("selected_model_mib")
+    if mixed:
+        order = result.get("selected_order")
+        if (row["method"] != "auto" or type(order) is not int or order not in (10, 16)
+                or model != PPMD[f"ppmd{order}"]
+                or dictionary not in ALLOWED or dictionary < 64):
+            raise ValueError("Unexpected mixed settings")
+    elif selected in PPMD:
+        if model != PPMD[selected] or dictionary is not None:
+            raise ValueError("Unexpected PPMd settings")
+    elif model is not None or dictionary not in ALLOWED or (row["method"] != "auto" and dictionary != row["dictionary_mib"]):
+        raise ValueError("Unexpected LZMA2 settings")
+    if row["method"] == "auto":
+        row["dictionary_mib"] = result["current_dictionary_mib"]
+    row.update(compression_runs=runs, selected_method=selected, selected_dictionary_mib=dictionary,
+               selected_model_mib=model, selected_order=result.get("selected_order"))
+
+
+def record_measurements(row, result, measure_memory=False):
     row.update({key: result.get(key) for key in TIMINGS})
-    missing = [key for key in REQUIRED if row.get(key) is None]
+    required = TIMINGS + WRAPPED_METRICS if measure_memory else TIMINGS
+    missing = [key for key in required if row.get(key) is None]
     if missing:
         row.update(status="incomplete", error="Missing measurements: " + ", ".join(missing))
 
@@ -293,8 +348,8 @@ def wrapper(engine, folder):
     for phase, name in [("a", "compress"), ("t", "verify"), ("l", "list")]:
         lines.append(phase + ") report=" + shlex.quote(str(folder / (name + ".time"))) +
                      "; arguments=" + shlex.quote(str(folder / (name + ".argv"))) + ";;")
-    lines += ['*) exit 64;;', "esac", 'printf \'%s\\0\' "$@" > "$arguments"',
-              'exec /usr/bin/time -l -o "$report" ' + shlex.quote(str(engine)) + ' "$@"']
+    lines += ['*) exit 64;;', "esac", 'printf \'%s\\0\' "$@" >> "$arguments"',
+              'exec /usr/bin/time -la -o "$report" ' + shlex.quote(str(engine)) + ' "$@"']
     script.write_text("\n".join(lines) + "\n"); script.chmod(0o700)
     return script
 
@@ -335,6 +390,8 @@ def benchmark(args):
         raise ValueError("Real runs require macOS; fixtures and Python tests do not")
     if args.repeats < 1 or args.timeout <= 0:
         raise ValueError("Repeats and timeout must be positive")
+    if args.methods is None:
+        args.methods = ["lzma2"] if args.dictionaries else ["auto"]
     if not set(args.dictionaries).issubset(ALLOWED):
         raise ValueError("Dictionaries must be powers of two from 16 to 1024 MiB")
     datasets = datasets_for(args)
@@ -361,10 +418,10 @@ def benchmark(args):
         "methods": args.methods, "dictionaries_mib": args.dictionaries if "lzma2" in args.methods else [],
         "repeats": args.repeats, "order_seed": args.seed,
         "timeout_seconds_per_run": args.timeout, "archives_retained": args.keep_archives,
-        "baseline_policy": "LZMA2 with CompressionPreset.select at staging; live budget guards every execution",
+        "baseline_policy": "Fixed LZMA2 uses the staging preset; auto selects again at execution",
         "source_files_sha256": {str(p.relative_to(ROOT)): digest_file(p) for p in
                                  sorted((ROOT / "Kkuk/Core").glob("*.swift")) + [ROOT / "Benchmarks/BenchmarkWorker.swift"]},
-        "memory_method": "macOS time -l maximum resident set size, bytes, 7zz compression process only",
+        "memory_method": "macOS time -l maximum resident set size, bytes, 7zz compression process only" if args.measure_memory else None,
         "cache_policy": "Uncontrolled warm file cache; complete staging/hashing precede serial seeded/shuffled runs",
         "total_scope": "Initial scan through publication including memory checks, excluding staging/hash/build",
         "elapsed_scope": "ArchiveJob compression + test + path comparison + source rescan; no staging/hash/build",
@@ -395,8 +452,8 @@ def benchmark(args):
                 for order, (repeat, method, dictionary) in enumerate(jobs, 1):
                     run = folder / ("run-%03d" % order); run.mkdir(mode=0o700)
                     row = dict(dataset=dataset["name"], category=dataset["category"], repeat=repeat, order=order,
-                        method=method, dictionary_mib=None if method == "ppmd16" else dictionary,
-                        ppmd_memory_mib=64 if method == "ppmd16" else None,
+                        method=method, dictionary_mib=None if method in PPMD else dictionary,
+                        ppmd_memory_mib=PPMD.get(method),
                         is_current_preset=method == "lzma2" and dictionary == current,
                         current_dictionary_mib=current, input_bytes=info["input_bytes"],
                         file_count=info["file_count"], manifest_sha256=manifest_hash,
@@ -406,24 +463,27 @@ def benchmark(args):
                     try:
                         if full_manifest(selected)[1] != manifest_hash:
                             raise ValueError("Input changed before run")
-                        result = execute([str(worker), "run", str(selected), str(wrapper(engine, run)),
+                        result = execute([str(worker), "run", str(selected), str(wrapper(engine, run) if args.measure_memory else engine),
                                           str(dictionary), method], args.timeout)
                         write_json(run / "result.json", result)
                         row.update(status=result["status"], run_memory_budget_bytes=result.get("memory_budget_bytes"),
                                    estimated_memory_bytes=result.get("estimated_memory_bytes"), error=result.get("error", ""))
-                        row.update(time_metrics(run / "compress.time"))
-                        if "peak_rss_bytes" in row:
-                            row["memory_method"] = "macOS time -l: 7zz compression peak RSS, bytes"
-                        options = option_fingerprint(run / "compress.argv")
-                        row["options_sha256"] = options
-                        if options is not None and options != expected_options.setdefault(method, options):
-                            raise ValueError(f"Non-dictionary compression arguments changed for {method}")
+                        if args.measure_memory:
+                            row.update(time_metrics(run / "compress.time", result.get("compression_runs")))
+                            if "peak_rss_bytes" in row:
+                                row["memory_method"] = "macOS time -l: 7zz compression peak RSS, bytes"
+                            options = option_fingerprint(run / "compress.argv")
+                            row["options_sha256"] = options
+                            # Automatic choices can change with the live memory budget.
+                            if method != "auto" and options is not None and options != expected_options.setdefault(method, options):
+                                raise ValueError(f"Non-dictionary compression arguments changed for {method}")
                         if full_manifest(selected)[1] != manifest_hash:
                             raise ValueError("Input changed after run")
                         if row["status"] == "ok":
                             if result.get("method") != method:
                                 raise ValueError("Worker method differs from requested method")
-                            record_measurements(row, result)
+                            record_selection(row, result)
+                            record_measurements(row, result, args.measure_memory)
                             archive = Path(result["archive_path"])
                             if archive.stat().st_size != result["archive_bytes"]:
                                 raise ValueError("Archive size changed after publication")
@@ -497,6 +557,12 @@ def fixtures(args):
     if getattr(args, "include_ratio_fixtures", False):
         from ratio_fixtures import create_ratio_fixtures
         datasets.extend(create_ratio_fixtures(root, total, args.seed))
+    if getattr(args, "include_archive_fixtures", False):
+        from ratio_fixtures import create_archive_fixtures
+        datasets.extend(create_archive_fixtures(root, args.seed))
+    if getattr(args, "include_repeated_png", False):
+        from ratio_fixtures import create_repeated_png
+        datasets.append(create_repeated_png(root, args.seed))
     for path in sorted(root.rglob("*"), reverse=True): os.utime(path, (946684800, 946684800))
     write_json(root / "suite.json", {"generator": "deterministic synthetic full datasets; not input samples",
         "seed": args.seed, "mib_per_category": args.mib, "small_files": args.small_files,
@@ -510,15 +576,21 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     create = sub.add_parser("fixtures", help="Generate four complete deterministic synthetic datasets")
     create.add_argument("--output", type=Path, required=True); create.add_argument("--mib", type=int, default=200)
-    create.add_argument("--include-ratio-fixtures", action="store_true", help="Include source, PNG and mixed datasets")
+    create.add_argument("--include-ratio-fixtures", action="store_true", help="Include source, PNG, mixed, sensor, and duplicate image and capture datasets")
+    create.add_argument("--include-archive-fixtures", action="store_true",
+                        help="Add two fixed-size stored ZIP regressions (about 289 MiB total)")
+    create.add_argument("--include-repeated-png", action="store_true",
+                        help="Add a 149 MiB PNG with long-distance repeated pixels")
     create.add_argument("--small-files", type=int, default=2048); create.add_argument("--seed", type=int, default=42)
     run = sub.add_parser("run", help="Compare full inputs using actual production Core")
     run.add_argument("--suite", type=Path); run.add_argument("--dataset", action="append", default=[], metavar="CATEGORY=PATH")
     run.add_argument("--engine", type=Path, required=True); run.add_argument("--output", type=Path, required=True)
-    run.add_argument("--methods", choices=METHODS, nargs="+", default=["lzma2"],
-                     help="Always includes the automatic LZMA2 baseline. Add lzma2 for a dictionary sweep.")
-    run.add_argument("--dictionaries", type=int, nargs="+", default=[64, 128, 256, 512, 1024])
-    run.add_argument("--repeats", type=int, default=3); run.add_argument("--seed", type=int, default=42)
+    run.add_argument("--methods", choices=METHODS, nargs="+",
+                     help="Defaults to one automatic pass. Fixed methods include a baseline. lzma2 also sweeps dictionary sizes.")
+    run.add_argument("--dictionaries", type=int, nargs="+", default=[],
+                     help="Compare these LZMA2 dictionaries with the baseline.")
+    run.add_argument("--repeats", type=int, default=1); run.add_argument("--seed", type=int, default=42)
+    run.add_argument("--measure-memory", action="store_true", help="Wrap 7zz with time -l (affects timing)")
     run.add_argument("--timeout", type=float, default=1800); run.add_argument("--keep-archives", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
