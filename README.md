@@ -14,7 +14,7 @@ Kkuk includes 7-Zip and follows your macOS language preference for English or Ko
 
 1. Drop a file or folder into the window, or click to choose one.
 2. Select **Compress**.
-3. Check how much space you saved. Select **Result details** to compare sizes by method or **Show in Finder** to locate the archive.
+3. Check how much space you saved. Select **Result details** to see the compression settings and exact sizes before and after compression or **Show in Finder** to locate the archive.
 
 Right-click files or folders in Finder and choose **Compress with Kkuk** to start compression immediately in a compact progress window.
 
@@ -28,13 +28,13 @@ Select **Update** to install the new version and relaunch Kkuk. Installation is 
 
 ## How it works
 
-- Depending on file types, available memory and free disk space, Kkuk compares compression settings and saves the smallest verified archive.
-- When the input exceeds the default dictionary size and memory allows, Kkuk also tries the next larger dictionary to find distant matches.
-- For inputs that mix text or code with other files such as images, Kkuk also tries compressing the two groups with different methods in one 7z archive.
-- Comparing settings takes extra time and temporary disk space. Already compressed files may barely shrink.
-- Verifies the archive and checks for source changes before finalizing it.
+- Kkuk chooses compression settings based on file sizes, content samples and available memory. Documents and images can use different methods within the same 7z archive.
+- For larger inputs, Kkuk can use a larger LZMA2 dictionary to find matches farther apart. Already compressed files may barely shrink.
+- Before saving, Kkuk tests the archive, checks the list of files and confirms that the source has not changed.
 
-Compression only: extraction, encryption, and split archives are not supported.
+Some extraction tools skip symbolic links that pass through another link as a security precaution.
+
+Kkuk only creates archives. It does not extract, encrypt or split them.
 
 ## 7-Zip license
 
