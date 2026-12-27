@@ -99,11 +99,14 @@ extension CompressionTests {
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".kkuk-") })
     }
 
-    func testBaselineFailureNeverTriesCandidate() throws {
+    func testFailedAddDoesNotRetryOrPublishAfterClosingOutput() throws {
         let engine = root.appendingPathComponent("failed-engine")
         let script = """
         #!/bin/sh
         echo "$1" >> "$0.calls"
+        # Closing the output pipe must not be mistaken for a successful exit.
+        exec 1>&- 2>&-
+        sleep 0.05
         exit 2
         """
         try script.write(to: engine, atomically: true, encoding: .utf8)

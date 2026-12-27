@@ -17,7 +17,10 @@ class RatioFixtureTests(unittest.TestCase):
             b.mkdir()
             datasets = create_ratio_fixtures(a, target, 42)
             self.assertEqual(datasets, create_ratio_fixtures(b, target, 42))
-            types = {"source-code": {".py"}, "png-images": {".png"}, "mixed": {".py", ".png"}}
+            types = {"source-code": {".py"}, "png-images": {".png"}, "mixed": {".py", ".png"},
+                     "documents": {".txt", ".png"},
+                     "sensor-records": {".bin"}, "aligned-records": {".bin"}, "image-copies": {".py", ".png"},
+                     "capture-copies": {".raw", ".bak", ".bin", ".png"}}
             self.assertEqual({d["name"] for d in datasets}, set(types))
             for dataset in datasets:
                 files = [p for p in (a / dataset["path"]).rglob("*") if p.is_file()]
@@ -28,8 +31,20 @@ class RatioFixtureTests(unittest.TestCase):
                     self.assertEqual(data, (b / path.relative_to(a)).read_bytes())
                     if path.suffix == ".png":
                         self.check_png(data)
+                    elif path.suffix == ".txt":
+                        self.assertEqual(len(bytes.fromhex(data.decode("ascii"))), target // 4)
+                    elif dataset["name"] == "capture-copies":
+                        self.assertEqual(len(data), target // 4)
+                        self.assertEqual(data, (a / "capture-copies" / "channels.raw").read_bytes())
+                    elif path.suffix == ".bin":
+                        cycle = 1024 if dataset["name"] == "aligned-records" else 977
+                        self.assertEqual(struct.unpack_from("<IHH", data, 65536)[:2], (8192, 8192 % cycle))
                     else:
                         ast.parse(data)
+            copies = a / "image-copies"
+            for image in (copies / "images").iterdir():
+                for folder in ("backup", "exports"):
+                    self.assertEqual((copies / folder / image.name).read_bytes(), image.read_bytes())
 
     def check_png(self, data):
         self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))

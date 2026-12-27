@@ -247,7 +247,7 @@ final class AppModel: ObservableObject {
                     DispatchQueue.main.async { self.selection = InputSelection(current) }
                 }
                 guard preset.estimatedMemoryBytes <= budget else { throw KkukError.insufficientMemory }
-                let result = try job.executeBesideInput(snapshot: current, preset: preset, onProgress: { event in
+                let result = try job.executeBesideInput(snapshot: current, preset: preset, memoryBudget: memoryBudget, onProgress: { event in
                     DispatchQueue.main.async {
                         guard case .compressing(let currentJob) = self.operation, currentJob === job else { return }
                         if self.feedback != event { self.feedback = event }
