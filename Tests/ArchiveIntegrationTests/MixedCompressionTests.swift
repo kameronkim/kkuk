@@ -14,21 +14,12 @@ final class MixedCompressionTests: XCTestCase {
     private var parent: URL { root.appendingPathComponent("inputs") }
     private var input: URL { parent.appendingPathComponent("example") }
     private var existing: URL { parent.appendingPathComponent("example.7z") }
-    private var secondPass: Bool { fm.fileExists(atPath: root.appendingPathComponent("engine.append").path) }
 
     override func setUpWithError() throws {
         engine = try requireEngineURL()
         root = fm.temporaryDirectory.appendingPathComponent("kkuk-mixed-\(UUID())")
         try fm.createDirectory(at: input.appendingPathComponent("자료 폴더/빈 폴더"), withIntermediateDirectories: true)
         try sentinel.write(to: existing)
-        // PPMd favors the small alphabet. Simulate an incompressible image payload independently.
-        func bytes(_ count: Int, mask: UInt8, offset: UInt8) -> Data {
-            var seed: UInt32 = 42
-            return Data((0..<count).map { _ -> UInt8 in
-                seed = seed &* 1_664_525 &+ 1_013_904_223
-                return (UInt8(seed >> 24) & mask) + offset
-            })
-        }
         try bytes(65_536, mask: 7, offset: 65).write(to: input.appendingPathComponent(text))
         try bytes(32_768, mask: 255, offset: 0).write(to: input.appendingPathComponent(image))
     }
@@ -37,16 +28,12 @@ final class MixedCompressionTests: XCTestCase {
         if let root { try fm.removeItem(at: root) }
     }
 
-    private func bestSingleMethod() throws -> Data {
-        let snapshot = try InputScanner.scan(input)
-        let archives = try [CompressionMethod.lzma2, .ppmd16, .lzma2LC4].map { method in
-            let result = try ArchiveJob(engine: engine).executeBesideInput(
-                snapshot: snapshot, preset: preset, method: method)
-            let data = try Data(contentsOf: result.url)
-            try fm.removeItem(at: result.url)
-            return data
-        }
-        return try XCTUnwrap(archives.min { $0.count < $1.count })
+    private func bytes(_ count: Int, mask: UInt8, offset: UInt8) -> Data {
+        var seed: UInt32 = 42
+        return Data((0..<count).map { _ -> UInt8 in
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return (UInt8(seed >> 24) & mask) + offset
+        })
     }
 
     private func checkFiles(_ result: ArchiveResult? = nil) throws {
@@ -59,67 +46,121 @@ final class MixedCompressionTests: XCTestCase {
         XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: parent.path)), names)
     }
 
-    private func extractMixed(_ result: ArchiveResult) throws -> URL {
-        var listing = Data()
-        try ProcessRunner().run(executable: engine, arguments: ["l", "-slt", "-ba", "--", result.url.path]) {
-            listing.append($0)
-        }
-        let details = String(decoding: listing, as: UTF8.self)
-        XCTAssertTrue(details.contains("Method = PPMD:o16"))
-        XCTAssertTrue(details.contains("Method = LZMA2"))
+    private func extract(_ result: ArchiveResult) throws -> URL {
         let out = root.appendingPathComponent("restored")
         try ProcessRunner().run(executable: engine, arguments: ["x", "-y", "-o\(out.path)", "--", result.url.path])
         return out
     }
 
-    func testSmallerMixedArchiveRestoresBothGroupsAndEmptyDirectory() throws {
-        let reference = try bestSingleMethod()
+    func testMixedFolderEncodesEachFileOnceAndRestoresAllEntries() throws {
+        let wrapper = try recordingEngine(engine, in: root, traceFiles: true)
         let snapshot = try InputScanner.scan(input)
-        var values: [Double] = []
-        let result = try ArchiveJob(engine: engine).executeBesideInput(snapshot: snapshot, preset: preset) { stage, value in
-            if stage == .compressing, let value { values.append(value) }
+        var fractions: [Double] = []
+        let result = try ArchiveJob(engine: wrapper).executeBesideInput(
+            snapshot: snapshot, preset: preset, onProgress: { fractions.append($0.fraction) })
+        XCTAssertTrue(result.hasBinaryGroup)
+        XCTAssertEqual(result.method, .ppmd10)
+        XCTAssertEqual(result.dictionaryMiB, 64)
+        XCTAssertEqual(try recordedCommands(wrapper), ["a", "a", "t", "l"])
+        let log = try String(contentsOf: wrapper.appendingPathExtension("files"), encoding: .utf8)
+        // 7-Zip marks additions with "+" and re-encoded existing entries with "U".
+        let encoded = log.components(separatedBy: .newlines).filter {
+            $0.hasPrefix("+ ") || $0.hasPrefix("U ")
         }
-        XCTAssertEqual(values, values.sorted())
-        XCTAssertLessThan(result.archiveBytes, UInt64(reference.count))
-        let restored = try extractMixed(result).appendingPathComponent("example")
+        XCTAssertEqual(encoded, ["+ example/\(text)", "+ example/\(image)"])
+        XCTAssertEqual(fractions, fractions.sorted())
+        XCTAssertEqual(fractions.last, 1)
+        let restored = try extract(result).appendingPathComponent(input.lastPathComponent)
         XCTAssertEqual(try InputScanner.scan(restored).archivePaths, snapshot.archivePaths)
-        XCTAssertTrue(try fm.contentsOfDirectory(atPath: restored.appendingPathComponent("자료 폴더/빈 폴더").path).isEmpty)
         for name in [text, image] {
             XCTAssertEqual(try Data(contentsOf: restored.appendingPathComponent(name)),
                            try Data(contentsOf: input.appendingPathComponent(name)))
         }
-        XCTAssertEqual(try InputScanner.scan(input).entries, snapshot.entries)
         try checkFiles(result)
     }
 
-    func testLargerMixedDictionaryWinsAcrossALongBinaryGapAndRestoresBothGroups() throws {
-        let larger = CompressionPreset(dictionaryMiB: 128)
-        try XCTSkipUnless(MemoryBudget.current() >= larger.estimatedMemoryBytes, "128 MiB dictionary requires 1664 MiB")
-        // Repeat the image payload beyond the default dictionary while keeping the text in its own block.
-        let binary = input.appendingPathComponent(image)
-        let block = try Data(contentsOf: binary)
-        let file = try FileHandle(forWritingTo: binary)
-        try file.seek(toOffset: 65 * 1_048_576)
-        try file.write(contentsOf: block)
-        try file.close()
-
+    func testCancellationBetweenGroupsDoesNotPublishOrRetry() throws {
+        let wrapper = try recordingEngine(engine, in: root)
+        let job = ArchiveJob(engine: wrapper)
         let snapshot = try InputScanner.scan(input)
-        var verified: [Int] = []
-        let result = try ArchiveJob(engine: engine).executeBesideInput(
-            snapshot: snapshot, preset: preset, onProgress: { event in
-                if event.stage == .checkingContents { verified.append(event.attempt) }
-            })
-        XCTAssertEqual(verified, Array(1...7))
-        XCTAssertEqual(result.trials.map(\.method), [.lzma2, .ppmd16, .lzma2LC4, .lzma2, .lzma2LC4, .mixed, .mixed])
-        XCTAssertEqual(result.trials.map(\.dictionaryMiB), [64, nil, 64, 128, 128, 64, 128])
-        XCTAssertEqual(result.selectedIndex, 6)
-        XCTAssertTrue(result.trials.dropLast().allSatisfy { $0.archiveBytes > result.archiveBytes })
-        let restored = try extractMixed(result).appendingPathComponent("example")
-        XCTAssertEqual(try InputScanner.scan(restored).archivePaths, snapshot.archivePaths)
-        for name in [text, image] {
-            XCTAssertTrue(fm.contentsEqual(atPath: input.appendingPathComponent(name).path,
-                                            andPath: restored.appendingPathComponent(name).path))
+        XCTAssertThrowsError(try job.execute(snapshot: snapshot, preset: preset, method: nil,
+                                            onProgress: { _ in }, onStep: { step in
+            if step == nil { job.cancel() }
+        })) {
+            guard case KkukError.cancelled = $0 else { return XCTFail("Unexpected error: \($0)") }
         }
+        XCTAssertEqual(try recordedCommands(wrapper), ["a"])
+        try checkFiles()
+    }
+
+    func testFailedUpdateDiscardsPartialArchiveWithoutRetry() throws {
+        let wrapper = try recordingEngine(engine, in: root, failUpdate: true)
+        let snapshot = try InputScanner.scan(input)
+        XCTAssertThrowsError(try ArchiveJob(engine: wrapper).executeBesideInput(snapshot: snapshot, preset: preset)) {
+            guard case KkukError.engineFailed(status: 2, details: _) = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+        XCTAssertEqual(try recordedCommands(wrapper), ["a", "a"])
+        try checkFiles()
+    }
+
+    func testEmbeddedDocumentSharesDictionaryAcrossFileTypes() throws {
+        let document = try Data(contentsOf: input.appendingPathComponent(text))
+        let unrelated = bytes(24 * 1024, mask: 255, offset: 0)
+        let directory = try PinnedDestinationDirectory(parent)
+        try (unrelated + document.prefix(4096)).write(to: input.appendingPathComponent(image))
+        let partial = try CompressionInputProfile.analyze(InputScanner.scan(input), in: directory, checkCancellation: {})
+        XCTAssertNotNil(partial.binaryGroup)
+
+        // A stored container can include both unrelated bytes and a shifted copy.
+        let container = unrelated + document
+        try container.write(to: input.appendingPathComponent(image))
+        let result = try ArchiveJob(engine: engine).executeBesideInput(snapshot: InputScanner.scan(input), preset: preset)
+        XCTAssertFalse(result.hasBinaryGroup)
+        XCTAssertEqual(result.method, .lzma2)
+        XCTAssertLessThan(result.archiveBytes, UInt64(document.count))
+        let restored = try extract(result).appendingPathComponent(input.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: restored.appendingPathComponent(image)), container)
+        XCTAssertEqual(try Data(contentsOf: restored.appendingPathComponent(text)), document)
+    }
+
+    func testLowMemoryChoosesOneDictionaryBeforeEncoding() throws {
+        let wrapper = try recordingEngine(engine, in: root)
+        let snapshot = try InputScanner.scan(input)
+        let result = try ArchiveJob(engine: wrapper).executeBesideInput(
+            snapshot: snapshot, preset: preset, memoryBudget: { 700 * 1_048_576 }, onProgress: { _ in })
+        XCTAssertFalse(result.hasBinaryGroup)
+        XCTAssertEqual(result.dictionaryMiB, 32)
+        XCTAssertEqual(try recordedCommands(wrapper), ["a", "t", "l"])
+    }
+
+    func testRepeatedBinaryAssetsShareDictionaryMatchesWithOneAdd() throws {
+        try checkRepeatedAssets(blockSize: 96 * 1024, copies: 3, expected: .lzma2)
+    }
+
+    func testSmallCopiesThatExceedTheTextModelUseTheDictionary() throws {
+        try checkRepeatedAssets(blockSize: 16 * 1024, copies: 5, expected: .lzma2)
+    }
+
+    func testSmallCopiesThatFitTheTextModelUseAShorterContext() throws {
+        try checkRepeatedAssets(blockSize: 12 * 1024, copies: 6, expected: .ppmd10)
+    }
+
+    private func checkRepeatedAssets(blockSize: Int, copies: Int, expected: CompressionMethod) throws {
+        let block = bytes(blockSize, mask: 255, offset: 0)
+        let names = [image] + (1..<copies).map { "copy\($0).jpg" }
+        for name in names { try block.write(to: input.appendingPathComponent(name)) }
+        let notes = bytes(2 * block.count, mask: 7, offset: 65)
+        try notes.write(to: input.appendingPathComponent(text))
+        let snapshot = try InputScanner.scan(input)
+        let wrapper = try recordingEngine(engine, in: root)
+        let result = try ArchiveJob(engine: wrapper).executeBesideInput(snapshot: snapshot, preset: preset)
+        XCTAssertEqual(try recordedCommands(wrapper), ["a", "t", "l"])
+        XCTAssertEqual(result.method, expected)
+        // Storing even two independent random copies would exceed this bound.
+        XCTAssertLessThan(result.archiveBytes, UInt64(2 * block.count))
+        let restored = try extract(result).appendingPathComponent(input.lastPathComponent)
+        for name in names { XCTAssertEqual(try Data(contentsOf: restored.appendingPathComponent(name)), block) }
+        XCTAssertEqual(try Data(contentsOf: restored.appendingPathComponent(text)), notes)
         try checkFiles(result)
     }
 
@@ -133,7 +174,8 @@ final class MixedCompressionTests: XCTestCase {
             input.appendingPathComponent("자료 폴더"), input.appendingPathComponent(image), icon, link
         ])
         let result = try ArchiveJob(engine: engine).executeBesideInput(snapshot: snapshot, preset: preset)
-        let out = try extractMixed(result)
+        XCTAssertTrue(result.hasBinaryGroup)
+        let out = try extract(result)
         let roots = try fm.contentsOfDirectory(at: out, includingPropertiesForKeys: nil)
         XCTAssertEqual(try InputScanner.scanInputs(roots).archivePaths, snapshot.archivePaths)
         XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: out.appendingPathComponent("shortcut").path), image)
@@ -142,74 +184,5 @@ final class MixedCompressionTests: XCTestCase {
                            try Data(contentsOf: input.appendingPathComponent(name)))
         }
         XCTAssertFalse(try fm.contentsOfDirectory(atPath: input.path).contains { $0.hasPrefix(".kkuk-") })
-    }
-
-    // Only the second mixed pass adds to an existing archive. Keep the first pass real.
-    private func interceptAppend(_ command: String) throws -> ArchiveJob {
-        let wrapper = root.appendingPathComponent("engine")
-        let real = engine.path.replacingOccurrences(of: "'", with: "'\\''")
-        let script = """
-        #!/bin/sh
-        set -eu
-        if [ "$1" = a ]; then
-          for arg do
-            case "$arg" in
-              *.7z)
-                if [ -f "$arg" ]; then
-                  : > "$0.append"
-                  \(command)
-                fi ;;
-            esac
-          done
-        fi
-        exec '\(real)' "$@"
-        """
-        try script.write(to: wrapper, atomically: true, encoding: .utf8)
-        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
-        return ArchiveJob(engine: wrapper)
-    }
-
-    func testLargerMixedArchiveKeepsTheBestSingleMethod() throws {
-        let block = try Data(contentsOf: input.appendingPathComponent(text))
-        try block.write(to: input.appendingPathComponent(image))
-        let reference = try bestSingleMethod()
-        let result = try interceptAppend(":").executeBesideInput(snapshot: InputScanner.scan(input), preset: preset)
-        XCTAssertTrue(secondPass)
-        XCTAssertEqual(try Data(contentsOf: result.url), reference)
-        try checkFiles(result)
-    }
-
-    func testFailedOrIncompleteAppendKeepsTheBestVerifiedArchive() throws {
-        let reference = try bestSingleMethod()
-        // Exit 0 leaves a valid but incomplete first pass. Its path list must still fail verification.
-        for command in ["exit 2", "exit 0"] {
-            let result = try interceptAppend(command).executeBesideInput(snapshot: InputScanner.scan(input), preset: preset)
-            XCTAssertTrue(secondPass)
-            XCTAssertEqual(try Data(contentsOf: result.url), reference)
-            try checkFiles(result)
-            try fm.removeItem(at: result.url)
-            try fm.removeItem(at: root.appendingPathComponent("engine.append"))
-        }
-    }
-
-    func testCancellationDuringAppendPublishesNothing() throws {
-        let job = try interceptAppend("echo ' 42%'; exit 2")
-        XCTAssertThrowsError(try job.executeBesideInput(snapshot: InputScanner.scan(input), preset: preset) { stage, _ in
-            if stage == .compressing && self.secondPass { job.cancel() }
-        }) { error in
-            guard case KkukError.cancelled = error else { return XCTFail("Unexpected error: \(error)") }
-        }
-        XCTAssertTrue(secondPass)
-        try checkFiles()
-    }
-
-    func testSourceChangeDuringAppendPublishesNothing() throws {
-        let job = try interceptAppend("printf changed > './example/그림.png'")
-        XCTAssertThrowsError(try job.executeBesideInput(snapshot: InputScanner.scan(input), preset: preset)) { error in
-            guard case KkukError.sourceChanged = error else { return XCTFail("Unexpected error: \(error)") }
-        }
-        XCTAssertTrue(secondPass)
-        XCTAssertEqual(try Data(contentsOf: input.appendingPathComponent(image)), Data("changed".utf8))
-        try checkFiles()
     }
 }

@@ -4,10 +4,12 @@ import io
 import json
 from pathlib import Path
 import os
+import random
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 import benchmark as bench
 
@@ -20,13 +22,16 @@ class BenchmarkTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def testAutoAloneDoesNotScheduleAFixedComparison(self):
+        self.assertEqual(bench.method_choices(["auto"], [64, 128, 256], 64), [("auto", 64)])
+
     def testMethodSweepIncludesExactlyOneAutomaticBaseline(self):
         self.assertEqual(bench.method_choices(["lzma2"], [128, 32, 128], 64),
                          [("lzma2", 32), ("lzma2", 64), ("lzma2", 128)])
         self.assertEqual(bench.method_choices(["ppmd16", "lzma2-lc4", "ppmd16"], [512], 32),
                          [("lzma2", 32), ("lzma2-lc4", 32), ("ppmd16", 32)])
         self.assertEqual(bench.method_choices(bench.METHODS, [64, 128], 64),
-                         [("lzma2", 64), ("lzma2", 128), ("lzma2-lc4", 64), ("ppmd16", 64)])
+                         [("lzma2", 64), ("lzma2", 128)] + [(m, 64) for m in bench.METHODS[1:]])
 
     def testSavingsPairShuffledRowsByDatasetAndRepeat(self):
         def row(dataset, repeat, method, size):
@@ -41,6 +46,20 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual([r["saved_percent"] for r in trial], [40, -25, 0])
         self.assertEqual([r["method"] for r in rows if r["smallest_verified"]],
                          ["ppmd16", "lzma2", "lzma2"])
+
+    def testAutoSavingsRequireMatchingStartingDictionary(self):
+        base = dict(dataset="disk", repeat=1, method="lzma2", dictionary_mib=256,
+                    is_current_preset=True, status="ok", archive_bytes=100)
+        auto = dict(base, method="auto", is_current_preset=False, archive_bytes=60,
+                    selected_dictionary_mib=512)
+        rows = list(bench.comparison_rows([auto, base], 2))
+        self.assertEqual(rows[0]["saved_percent"], 40)
+        self.assertTrue(rows[0]["smallest_verified"])
+        rows = list(bench.comparison_rows([dict(auto, dictionary_mib=512), base], 2))
+        self.assertEqual(rows[0]["comparison_exclusion"], "different_starting_dictionary")
+        self.assertIsNone(rows[0].get("saved_bytes"))
+        self.assertIsNone(rows[0].get("smallest_verified"))
+        self.assertTrue(rows[1]["smallest_verified"])
 
     def testUnverifiedOrMissingCandidatesDoNotWin(self):
         base = dict(dataset="docs", repeat=1, method="lzma2", dictionary_mib=64,
@@ -64,6 +83,61 @@ class BenchmarkTests(unittest.TestCase):
         path = self.root / "time"
         path.write_text(" 1.25 real 0.99 user 0.10 sys\n 123456 maximum resident set size\n 222222 peak memory footprint\n")
         self.assertEqual(bench.time_metrics(path), {"compression_seconds": 1.25, "peak_rss_bytes": 123456, "peak_footprint_bytes": 222222})
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("KKUK_7ZZ_PATH"),
+                         "Requires the macOS benchmark worker and 7zz")
+    def testTinyZipKeepsLongDistanceMatchInOneCompression(self):
+        worker, _, _ = bench.compile_worker(self.root)
+        source = self.root / "backup"
+        source.mkdir()
+        block = bytes(random.Random(42).choices(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ", k=65536))
+        with (source / "dump.txt").open("wb") as stream:
+            stream.write(block)
+            stream.seek(65 * 1048576)
+            stream.write(block)
+        with zipfile.ZipFile(source / "data.zip", "w") as archive:
+            archive.writestr("data.txt", "hello")
+
+        engine = Path(os.environ["KKUK_7ZZ_PATH"]).resolve()
+        result = bench.execute([worker, "run", source, engine, "64", "auto"], 90)
+        required = 1664 * 1048576
+        if result["memory_budget_bytes"] < required:
+            self.skipTest("128 MiB dictionary exceeds the live memory budget")
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["compression_runs"], 1)
+        self.assertEqual(result["selected_dictionary_mib"], 128)
+        self.assertLess(result["archive_bytes"], len(block))
+        self.assertEqual(result["estimated_memory_bytes"], required)
+        self.assertGreater(result["add_seconds"], 0)
+        self.assertLessEqual(sum(result[k] for k in ("add_seconds", "rescan_seconds",
+                                                   "listing_seconds", "verify_seconds")), result["elapsed_seconds"])
+
+    def testWrappedRunRequiresExactlyOneCompleteReport(self):
+        path = self.root / "compress.time"
+        report = "0.25 real\n120 maximum resident set size\n60 peak memory footprint\n"
+        for text in ["", report * 2, "1.00 real\n90 maximum resident set size\n"]:
+            with self.subTest(text=text):
+                path.write_text(text)
+                row = dict(status="ok", options_sha256="test", **bench.time_metrics(path))
+                bench.record_measurements(row, dict.fromkeys(bench.TIMINGS, 0.01), measure_memory=True)
+                self.assertEqual(row["status"], "incomplete")
+
+    def testMixedRunSumsTimeAndTakesTheLargerPeak(self):
+        path = self.root / "compress.time"
+        path.write_text("0.25 real\n120 maximum resident set size\n60 peak memory footprint\n"
+                        "0.50 real\n90 maximum resident set size\n80 peak memory footprint\n")
+        self.assertEqual(bench.time_metrics(path, 2),
+                         dict(compression_seconds=0.75, peak_rss_bytes=120, peak_footprint_bytes=80))
+        result = dict(compression_runs=2, selected_method="mixed", selected_model_mib=64, selected_order=10,
+                      current_dictionary_mib=64, selected_dictionary_mib=128, archive_bytes=100)
+        row = dict(method="auto")
+        bench.record_selection(row, result)
+        self.assertEqual(row["compression_runs"], 2)
+        self.assertEqual(row["selected_order"], 10)
+        for change in [dict(compression_runs=1), dict(selected_order=6), dict(selected_model_mib=None),
+                       dict(selected_dictionary_mib=32)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bench.record_selection(row, {**result, **change})
 
     def testUnavailableMetricsAreNotGuessed(self):
         path = self.root / "missing"
@@ -181,14 +255,29 @@ class BenchmarkTests(unittest.TestCase):
         result = {key: 0.01 for key in bench.TIMINGS}
         row = dict(status="ok", compression_seconds=0.0, peak_rss_bytes=1,
                    peak_footprint_bytes=2, options_sha256="abc")
-        bench.record_measurements(row, result)
+        bench.record_measurements(row, result, measure_memory=True)
         self.assertEqual(row["status"], "ok")
-        for key in bench.REQUIRED:
+        for key in bench.TIMINGS + bench.WRAPPED_METRICS:
             sample = dict(row)
             sample.pop(key)
-            bench.record_measurements(sample, {k: v for k, v in result.items() if k != key})
+            bench.record_measurements(sample, {k: v for k, v in result.items() if k != key}, measure_memory=True)
             self.assertEqual(sample["status"], "incomplete")
             self.assertIn(key, sample["error"])
+
+    def testOneCommandWithConsistentMethodAndMemory(self):
+        result = dict(compression_runs=1, selected_method="ppmd10-256", selected_model_mib=256,
+                      current_dictionary_mib=64, archive_bytes=80)
+        row = dict(method="auto")
+        bench.record_selection(row, result)
+        self.assertEqual(row["selected_model_mib"], 256)
+        self.assertIsNone(row["selected_dictionary_mib"])
+        for change in [dict(compression_runs=0), dict(compression_runs=2), dict(compression_runs=True),
+                       dict(selected_method="unknown"), dict(selected_method="auto"), dict(selected_model_mib=64),
+                       dict(selected_dictionary_mib=64), dict(archive_bytes=0), dict(archive_bytes=True)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bench.record_selection(row, {**result, **change})
+        with self.assertRaises(ValueError):
+            bench.record_selection(dict(method="lzma2", dictionary_mib=64), result)
 
     def testTimeoutStopsSeparateEngineGroup(self):
         # Mimic the separate group created by Foundation Process on macOS.

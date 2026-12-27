@@ -26,30 +26,13 @@ struct CompressionDetailsButton: View {
 struct CompressionDetailsView: View {
     let result: ArchiveResult
 
-    // Different file groups can share one label. Keep the first row's position and break ties by trial order.
-    var displayedIndices: [Int] {
-        var rows: [Int] = []
-        for (index, trial) in result.trials.enumerated() {
-            if let row = rows.firstIndex(where: {
-                let other = result.trials[$0]
-                return other.method == trial.method && other.dictionaryMiB == trial.dictionaryMiB
-            }) {
-                if trial.archiveBytes < result.trials[rows[row]].archiveBytes { rows[row] = index }
-            } else {
-                rows.append(index)
-            }
+    var methodName: String {
+        if let order = result.method.order {
+            return result.hasBinaryGroup ? "PPMd \(order) + LZMA2" : "PPMd \(order)"
         }
-        return rows
-    }
-
-    private func title(at index: Int) -> String {
-        switch result.trials[index].method {
-        case .lzma2:
-            return index == 0 && result.trials.count > 1 ? L10n.text("LZMA2 (default)") : "LZMA2"
-        case .lzma2LC4: return "LZMA2 · lc=4"
-        case .ppmd16: return "PPMd 16"
-        case .mixed: return "PPMd 16 + LZMA2"
-        }
+        if case .delta(let distance) = result.method { return "LZMA2 · Delta \(distance)" }
+        let properties = result.method.lzma2Properties
+        return properties.isEmpty ? "LZMA2" : "LZMA2 · " + properties.joined(separator: " ")
     }
 
     var body: some View {
@@ -60,44 +43,29 @@ struct CompressionDetailsView: View {
                 Label(L10n.text("Verified"), systemImage: "checkmark.shield")
                     .foregroundStyle(KkukTheme.secondary)
             }
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                GridRow {
-                    Text(L10n.text("Method"))
-                    Text(L10n.text("Dictionary")).gridColumnAlignment(.trailing)
-                    Text(L10n.text("Size")).gridColumnAlignment(.trailing)
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                row("Method", methodName)
+                if let model = result.method.modelMiB {
+                    row("Model limit", "\(model) MiB")
                 }
-                .font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
-                ForEach(displayedIndices, id: \.self) { index in
-                    let trial = result.trials[index]
-                    let chosen = index == result.selectedIndex
-                    GridRow {
-                        HStack(spacing: 5) {
-                            Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold))
-                                .opacity(chosen ? 1 : 0).accessibilityHidden(true)
-                            Text(title(at: index))
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        Text(trial.dictionaryMiB.map { "\($0) MiB" } ?? "—")
-                        Text(TaskPresentation.exactBytes(trial.archiveBytes))
-                    }
-                    .fontWeight(chosen ? .semibold : .regular)
-                    .foregroundStyle(chosen ? KkukTheme.accent : KkukTheme.text)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                if let dictionary = result.dictionaryMiB {
+                    row("Dictionary limit", "\(dictionary) MiB")
                 }
-            }
-            if let baseline = result.trials.first, baseline.archiveBytes > result.archiveBytes {
-                Rectangle().fill(KkukTheme.line).frame(height: 1)
-                HStack {
-                    Text(L10n.text("Compared with default")).foregroundStyle(KkukTheme.secondary)
-                    Spacer()
-                    Text(TaskPresentation.change(from: baseline.archiveBytes, to: result.archiveBytes, exact: true))
-                }
-                .accessibilityElement(children: .combine)
+                row("Original size", TaskPresentation.exactBytes(result.originalBytes))
+                row("Archive size", TaskPresentation.exactBytes(result.archiveBytes))
             }
         }
         .font(.system(size: 12)).monospacedDigit()
-        .padding(16).frame(width: 400)
+        .padding(16).frame(width: 310)
         .foregroundStyle(KkukTheme.text).background(KkukTheme.background)
         .preferredColorScheme(.dark)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(L10n.text(label)).foregroundStyle(KkukTheme.secondary)
+            Text(verbatim: value).frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

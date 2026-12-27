@@ -26,7 +26,7 @@ extension AppModelFailureTests {
         try await waitUntil { !model.busy }
         XCTAssertNil(model.error)
         XCTAssertNotNil(model.result)
-        XCTAssertEqual(model.result?.selected.dictionaryMiB, 32)
+        XCTAssertEqual(model.result?.dictionaryMiB, 32)
     }
 
     @MainActor func testAcceptedCancellationOverridesLateFailureAndContinuesQueue() async throws {
@@ -86,7 +86,7 @@ extension AppModelFailureTests {
         XCTAssertNil(model.error)
         XCTAssertTrue(model.failedFinderRequests.isEmpty)
         XCTAssertEqual(model.result?.url.lastPathComponent, "second.txt.7z")
-        XCTAssertEqual(model.result?.selected.dictionaryMiB, 16)
+        XCTAssertEqual(model.result?.dictionaryMiB, 16)
         XCTAssertEqual(try Data(contentsOf: second), data)
     }
 
@@ -107,7 +107,7 @@ extension AppModelFailureTests {
         budget.change(to: 512 * 1_048_576)
         XCTAssertTrue(model.retryFailedFinderRequest(id: id))
         try await waitUntil { !model.busy && model.result != nil }
-        XCTAssertEqual(model.result?.selected.dictionaryMiB, 32)
+        XCTAssertEqual(model.result?.dictionaryMiB, 32)
         XCTAssertEqual(model.snapshot?.totalBytes, UInt64(changed.count))
         XCTAssertEqual(model.result?.originalBytes, UInt64(changed.count))
         XCTAssertTrue(model.failedFinderRequests.isEmpty)

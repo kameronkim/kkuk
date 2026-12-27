@@ -136,10 +136,6 @@ struct CompressionView: View {
                         Text(verbatim: result.url.lastPathComponent)
                             .font(.system(size: 11)).foregroundStyle(KkukTheme.secondary)
                             .lineLimit(1).truncationMode(.middle)
-                    } else if let best = model.feedback?.bestBytes, let snapshot = model.snapshot, !model.isCancelling {
-                        Text(TaskPresentation.sizes(from: snapshot.totalBytes, to: best))
-                            .font(.system(size: 11)).monospacedDigit().foregroundStyle(KkukTheme.secondary)
-                            .accessibilityLabel(L10n.format("Smallest verified size: %@", TaskPresentation.bytes(best)))
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let progress = model.progress, !model.isCancelling {

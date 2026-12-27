@@ -93,7 +93,6 @@ final class AppModel: ObservableObject {
     var onFinderTaskStarted: (() -> Void)?
     var onTaskFinished: (() -> Void)?
     var onArchiveSucceeded: (() -> Void)?
-    let completionSound = CompletionSoundPlayer()
 
     init(engine: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/7zz"),
          memoryBudget: @escaping @Sendable () -> UInt64 = { MemoryBudget.current() }) {
@@ -248,7 +247,7 @@ final class AppModel: ObservableObject {
                     DispatchQueue.main.async { self.selection = InputSelection(current) }
                 }
                 guard preset.estimatedMemoryBytes <= budget else { throw KkukError.insufficientMemory }
-                let result = try job.executeBesideInput(snapshot: current, preset: preset, onProgress: { event in
+                let result = try job.executeBesideInput(snapshot: current, preset: preset, memoryBudget: memoryBudget, onProgress: { event in
                     DispatchQueue.main.async {
                         guard case .compressing(let currentJob) = self.operation, currentJob === job else { return }
                         if self.feedback != event { self.feedback = event }
@@ -275,7 +274,6 @@ final class AppModel: ObservableObject {
     }
     private func finishCompletedWork() {
         guard canFinishSession else { return }
-        completionSound.play()
         onArchiveSucceeded?()
     }
     var canCancelCurrentTask: Bool { acceptsNewInput && busy && !isCancelling }

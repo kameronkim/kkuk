@@ -38,6 +38,10 @@ public final class ProcessRunner: @unchecked Sendable {
                     output: (Data) -> Void = { _ in }) throws {
         try checkCancellation()
         let process = Process()
+        // Register before launch so even a short-lived verifier signals us.
+        // Waiting on the run loop can add a delay after the output pipe closes.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = directory
@@ -88,7 +92,7 @@ public final class ProcessRunner: @unchecked Sendable {
             }
             output(chunk)
         }
-        process.waitUntilExit()
+        exited.wait()
         try checkCancellation()
         guard process.terminationStatus == 0 else {
             let text = String(decoding: transcript, as: UTF8.self)

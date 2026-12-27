@@ -162,8 +162,7 @@ enum ArchiveFileAccess {
     }
 }
 
-// Another engine invocation can run between verification and publication.
-// Retain the winning file's identity and reject a changed or replaced archive.
+// Keep the original file identity through both verification commands and publication.
 struct ArchiveCandidate {
     let name: String
     private let metadata: stat
@@ -180,13 +179,6 @@ struct ArchiveCandidate {
         guard value.st_size > 0 else { throw KkukError.engineFailed(status: 2, details: "Empty archive") }
         self.name = name
         self.metadata = value
-    }
-
-    // An estimate, not a reservation. The engine can still fail if a trial grows.
-    func hasSpaceForTrial(in directory: Int32, adding bytes: UInt64 = 0) -> Bool {
-        var volume = statfs()
-        guard fstatfs(directory, &volume) == 0, volume.f_bsize > 0 else { return false }
-        return volume.f_bavail > (size + bytes) / UInt64(volume.f_bsize)
     }
 
     func verifyUnchanged(in directory: Int32) throws {
